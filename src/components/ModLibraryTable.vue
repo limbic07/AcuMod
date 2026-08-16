@@ -10,6 +10,7 @@ import type {
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
 import { compareNaturalText } from "../domain/textSort";
+import UiIcon from "./UiIcon.vue";
 
 type EditableField = "name" | "note";
 
@@ -897,11 +898,11 @@ watch(
                 :data-tooltip="expandedBranchGroupIds.has(branchGroupForRow(mod).id) ? '收起分支' : '展开分支'"
                 @click="toggleBranchGroup(branchGroupForRow(mod))"
               >
-                <span
+                <UiIcon
+                  name="chevron"
                   class="branch-group-chevron"
                   :class="{ expanded: expandedBranchGroupIds.has(branchGroupForRow(mod).id) }"
-                  aria-hidden="true"
-                ></span>
+                />
               </button>
             </td>
             <td class="mod-selection">
@@ -928,9 +929,7 @@ watch(
                   @pointerup="finishPointerReordering"
                   @pointercancel="cancelPointerReordering"
                 >
-                  <span class="drag-grip" aria-hidden="true">
-                    <span v-for="dot in 6" :key="dot"></span>
-                  </span>
+                  <UiIcon name="grip" aria-hidden="true" />
                 </button>
               </span>
             </td>
@@ -1060,7 +1059,7 @@ watch(
                   data-tooltip="禁用全部分支"
                   @click="$emit('batchDisable', branchGroupMembers(branchGroupForRow(mod)).filter((branch) => branch.enabled))"
                 >
-                  <span aria-hidden="true">&#9632;</span>
+                  <UiIcon name="power" />
                 </button>
                 <button
                   type="button"
@@ -1070,7 +1069,7 @@ watch(
                   data-tooltip="卸载整个分支组"
                   @click="$emit('batchUninstall', branchGroupMembers(branchGroupForRow(mod)))"
                 >
-                  <span aria-hidden="true">&#128465;</span>
+                  <UiIcon name="trash" />
                 </button>
               </div>
             </td>
@@ -1115,8 +1114,8 @@ watch(
                 "
                 @click="mod.enabled ? $emit('disable', mod) : $emit('enable', mod)"
               >
-                <span v-if="props.activeModAction === mod.id" aria-hidden="true">&#8987;</span>
-                <span v-else class="power-symbol" aria-hidden="true"></span>
+                <UiIcon v-if="props.activeModAction === mod.id" class="spinning-icon" name="loader" />
+                <UiIcon v-else name="power" />
               </button>
             </td>
 
@@ -1146,9 +1145,7 @@ watch(
                   @pointerup="finishPointerReordering"
                   @pointercancel="cancelPointerReordering"
                 >
-                  <span class="drag-grip" aria-hidden="true">
-                    <span v-for="dot in 6" :key="dot"></span>
-                  </span>
+                  <UiIcon name="grip" aria-hidden="true" />
                 </button>
               </span>
             </td>
@@ -1270,7 +1267,7 @@ watch(
                     +{{ remainingReplacementCount(mod) }}
                   </span>
                 </span>
-                <span class="replacement-entry-icon" aria-hidden="true">&#8644;</span>
+                <UiIcon class="replacement-entry-icon" name="swap" />
               </button>
               <template v-else-if="mod.modelReplacements.length">
                 <span v-for="summary in replacementSummary(mod)" :key="summary">{{ summary }}</span>
@@ -1318,8 +1315,8 @@ watch(
                   :data-tooltip="props.openingModFolderId === mod.id ? '正在打开文件夹' : '打开本地文件夹'"
                   @click="$emit('openFolder', mod)"
                 >
-                  <span v-if="props.openingModFolderId === mod.id" aria-hidden="true">&#8987;</span>
-                  <span v-else aria-hidden="true">&#128194;</span>
+                  <UiIcon v-if="props.openingModFolderId === mod.id" class="spinning-icon" name="loader" />
+                  <UiIcon v-else name="folder" />
                 </button>
                 <button
                   type="button"
@@ -1330,7 +1327,7 @@ watch(
                   :data-tooltip="isExpanded(mod.id) ? '收起详情' : '展开详情'"
                   @click="toggleDetails(mod.id)"
                 >
-                  <span aria-hidden="true">{{ isExpanded(mod.id) ? "⌃" : "⌄" }}</span>
+                  <UiIcon name="chevron" class="detail-chevron" :class="{ expanded: isExpanded(mod.id) }" />
                 </button>
                 <button
                   type="button"
@@ -1341,7 +1338,7 @@ watch(
                   :data-tooltip="props.activeModAction === mod.id ? '正在卸载 MOD' : '卸载 MOD'"
                   @click="$emit('uninstall', mod)"
                 >
-                  <span aria-hidden="true">&#128465;</span>
+                  <UiIcon name="trash" />
                 </button>
               </div>
             </td>
@@ -2521,6 +2518,332 @@ watch(
   border-radius: 6px;
   color: #61756f;
   text-align: center;
+}
+
+.spinning-icon {
+  animation: icon-spin 0.8s linear infinite;
+}
+
+@keyframes icon-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 表格视觉与分支层级。业务选择、拖动和行内编辑逻辑保持不变。 */
+.mod-table-region {
+  margin-top: 0;
+}
+
+.batch-toolbar {
+  min-height: 40px;
+  gap: 8px;
+  padding: 6px 20px;
+  border-color: var(--ui-border);
+  border-radius: 0;
+  background: rgba(20, 20, 22, 0.97);
+  box-shadow: none;
+  backdrop-filter: blur(8px);
+}
+
+.batch-selection-summary {
+  color: var(--ui-muted);
+  font-size: 0.77rem;
+}
+
+.batch-selection-summary input,
+.selection-heading input,
+.mod-selection input {
+  accent-color: var(--ui-accent);
+}
+
+.batch-action-button,
+.batch-clear-button {
+  min-height: 28px;
+  padding: 0 8px;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  font-size: 0.74rem;
+  font-weight: 570;
+}
+
+.batch-action-button:hover:not(:disabled),
+.batch-action-button:focus-visible,
+.batch-clear-button:hover:not(:disabled),
+.batch-clear-button:focus-visible {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.batch-action-button.danger,
+.batch-action-button.danger:hover:not(:disabled) {
+  border-color: rgba(232, 120, 115, 0.38);
+  color: #f09d98;
+  background: var(--ui-red-soft);
+}
+
+.batch-action-button:disabled,
+.batch-clear-button:disabled {
+  border-color: var(--ui-border);
+  color: #5f5e66;
+  background: #19191b;
+}
+
+.mod-table-scroll {
+  border-color: var(--ui-border);
+  border-radius: 0;
+  background: var(--ui-canvas);
+}
+
+.mod-table {
+  min-width: 980px;
+  background: var(--ui-canvas);
+}
+
+.mod-table th,
+.mod-table td {
+  padding: 8px 9px;
+  color: var(--ui-text-soft);
+  font-size: 0.82rem;
+}
+
+.mod-table th {
+  height: 31px;
+  border-bottom-color: var(--ui-border);
+  color: var(--ui-dim);
+  background: #141416;
+  font-size: 0.71rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.mod-table tbody > tr:not(.mod-details-row) {
+  height: 49px;
+  border-bottom-color: #242429;
+}
+
+.mod-table tbody tr:hover:not(.mod-details-row) {
+  background: #19191c;
+}
+
+.mod-table tbody tr.is-selected:not(.mod-details-row),
+.mod-table tbody tr.is-selected:hover:not(.mod-details-row) {
+  background: rgba(136, 120, 242, 0.055);
+}
+
+.mod-index,
+.drag-handle,
+.category-more {
+  color: var(--ui-dim) !important;
+}
+
+.status-button {
+  border-color: #515058;
+  color: transparent;
+  background: transparent;
+}
+
+.status-button.enabled {
+  border-color: var(--ui-green);
+  color: #101011;
+  background: var(--ui-green);
+}
+
+.status-button:hover:not(:disabled) {
+  border-color: var(--ui-green);
+  background: var(--ui-green-soft);
+}
+
+.name-display,
+.name-editor button,
+.mod-name strong {
+  color: #e3e2e7;
+}
+
+.conflict-indicator {
+  color: var(--ui-yellow);
+}
+
+.inline-editor,
+.branch-group-name-input,
+.note-editor {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #171719;
+}
+
+.category-tag,
+.category-tag-button,
+.replacement-entry-button {
+  border-color: #36353b;
+  color: #b9b8c0;
+  background: #202024;
+}
+
+.category-tag-button:hover:not(:disabled),
+.category-tag-button.active,
+.replacement-entry-button:hover:not(:disabled),
+.replacement-entry-button:focus-visible {
+  border-color: #4c4a55;
+  color: var(--ui-text);
+  background: #28272c;
+}
+
+.replacement-summary,
+.replacement-summary span,
+.replacement-entry-content,
+.mod-note {
+  color: var(--ui-muted);
+}
+
+.icon-button,
+.detail-icon-button,
+.detail-command {
+  border-color: transparent;
+  color: var(--ui-muted);
+  background: transparent;
+}
+
+.icon-button:hover:not(:disabled),
+.icon-button:focus-visible,
+.icon-button.active,
+.detail-icon-button:hover:not(:disabled),
+.detail-icon-button:focus-visible,
+.detail-command:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.icon-button.danger-icon {
+  color: #c87873;
+}
+
+.icon-button[data-tooltip]::after {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #29292d;
+}
+
+.category-menu {
+  z-index: 50;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #222225;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+
+.category-option,
+.category-menu-actions {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: transparent;
+}
+
+.category-option:hover,
+.category-menu-actions button:hover:not(:disabled) {
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+/* 分支组统一使用一套紫色结构语义。 */
+.branch-group-row {
+  border-top: 1px solid rgba(136, 120, 242, 0.42);
+  border-bottom-color: rgba(136, 120, 242, 0.16) !important;
+}
+
+.branch-group-row td {
+  background: rgba(136, 120, 242, 0.09);
+}
+
+.branch-group-row:hover td,
+.branch-group-row.is-selected td {
+  background: rgba(136, 120, 242, 0.14);
+}
+
+.branch-group-row td:first-child,
+.mod-table tbody tr.is-branch td:first-child,
+.mod-details-row.is-branch-details td:first-child {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+}
+
+.branch-group-toggle,
+.branch-group-name,
+.branch-group-counts strong {
+  color: #ddd9ff;
+}
+
+.branch-group-toggle:hover,
+.branch-group-toggle:focus-visible {
+  color: #ffffff;
+  background: var(--ui-accent-soft);
+}
+
+.branch-group-label {
+  padding: 2px 5px;
+  border: 1px solid rgba(136, 120, 242, 0.3);
+  border-radius: 4px;
+  color: #c9c2ff;
+  background: var(--ui-accent-soft);
+  font-size: 0.6rem;
+}
+
+.branch-group-counts span,
+.branch-group-replacements span {
+  color: var(--ui-muted);
+}
+
+.mod-table tbody tr.is-branch,
+.mod-table tbody tr.is-branch:hover {
+  background: rgba(136, 120, 242, 0.035);
+}
+
+.mod-table tbody tr.is-branch:hover {
+  background: rgba(136, 120, 242, 0.075);
+}
+
+.mod-details-row.is-branch-details .mod-details-cell {
+  background: rgba(136, 120, 242, 0.025);
+}
+
+.branch-group-separator-row td {
+  height: 5px;
+  border-top: 1px solid rgba(136, 120, 242, 0.34);
+  background: var(--ui-canvas);
+}
+
+.mod-details-cell,
+.mod-details-grid section,
+.replacement-details {
+  border-color: var(--ui-border);
+  background: #161618;
+}
+
+.mod-details-grid h4,
+.replacement-details h4,
+.replacement-details strong {
+  color: var(--ui-text-soft);
+}
+
+.mod-details-grid p,
+.replacement-details p,
+.replacement-details span,
+.replacement-details small,
+.detail-path,
+.file-details summary {
+  color: var(--ui-muted);
+}
+
+.replacement-details li {
+  border-color: var(--ui-border);
+}
+
+.empty-table-state {
+  margin: 14px 0 0;
+  padding: 26px 12px;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-muted);
+  background: #151517;
 }
 
 @keyframes subtle-pulse {

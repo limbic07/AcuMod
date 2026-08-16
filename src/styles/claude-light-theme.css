@@ -1,0 +1,1310 @@
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("../assets/fonts/LXGWWenKai-Medium.ttf") format("truetype");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --ui-canvas: #f7f6f2;
+  --ui-sidebar: #f1efe8;
+  --ui-surface: #ffffff;
+  --ui-surface-raised: #fbfaf7;
+  --ui-surface-hover: #ece9e1;
+  --ui-border: #dedbd2;
+  --ui-border-strong: #cbc7bc;
+  --ui-text: #2d2a26;
+  --ui-text-soft: #48443e;
+  --ui-muted: #706b63;
+  --ui-dim: #918b82;
+  --ui-accent: #d97757;
+  --ui-accent-hover: #c86647;
+  --ui-accent-soft: rgba(217, 119, 87, 0.12);
+  /* Claude 风格主题不用大面积绿色；成功和启用状态仍保留语义，但收敛为暖棕色。 */
+  --ui-green: #9a6548;
+  --ui-green-soft: rgba(154, 101, 72, 0.11);
+  --ui-yellow: #a8782d;
+  --ui-yellow-soft: rgba(168, 120, 45, 0.1);
+  --ui-red: #ba5b51;
+  --ui-red-soft: rgba(186, 91, 81, 0.1);
+  color: var(--ui-text);
+  background: var(--ui-canvas);
+  font-family: "Anthropic Sans", "Styrene B", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+html,
+body,
+#app {
+  color: var(--ui-text);
+  background: var(--ui-canvas);
+  font-family: "Anthropic Sans", "Styrene B", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+::selection {
+  color: #ffffff;
+  background: rgba(217, 119, 87, 0.48);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c7c1b6;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aaa398;
+  background-clip: padding-box;
+}
+
+/* 应用外壳 */
+#app .app-shell,
+#app .app-workspace,
+#app .workspace-content,
+#app .library-panel {
+  color: var(--ui-text);
+  background: var(--ui-canvas);
+}
+
+#app .app-sidebar {
+  border-color: var(--ui-border);
+  background: var(--ui-sidebar);
+  /* LXGW WenKai 随应用本地打包，侧栏使用完整中文字符集。 */
+  font-family: "LXGW WenKai", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+
+#app .app-sidebar .brand strong {
+  font-family: "LXGW WenKai", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  letter-spacing: 0.015em;
+  font-weight: 700;
+}
+
+#app .app-sidebar .workspace-nav > p {
+  letter-spacing: 0.07em;
+}
+
+#app .app-sidebar .workspace-nav button,
+#app .app-sidebar .import-shortcut {
+  font-weight: 700;
+}
+
+#app .workspace-nav .conflict-link strong {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #c98770;
+  border-radius: 11px;
+  color: #ffffff;
+  background: #b96d50;
+  font-size: 0.76rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-shadow: none;
+}
+
+#app .brand-mark {
+  border-color: #c9c3b7;
+  color: #5a554e;
+  background: #e7e3da;
+}
+
+#app .import-shortcut {
+  border-color: #d2cdc2;
+  color: var(--ui-text-soft);
+  background: #e9e6de;
+}
+
+#app .import-shortcut:hover,
+#app .import-shortcut.active {
+  border-color: #c9a896;
+  color: #743f2c;
+  background: #f3e5dd;
+}
+
+#app kbd {
+  border-color: #cec9bf;
+  color: var(--ui-muted);
+  background: #f8f6f1;
+}
+
+#app .workspace-nav button:hover {
+  color: var(--ui-text);
+  background: #e9e6de;
+}
+
+#app .workspace-nav button {
+  border-color: transparent;
+  color: var(--ui-muted);
+  background: transparent;
+}
+
+#app .workspace-nav button.active {
+  border-color: #d9d4ca;
+  color: var(--ui-text);
+  background: #e4e1da;
+}
+
+#app .workspace-nav button.active .ui-icon,
+#app .workspace-nav button.active :deep(.ui-icon) {
+  color: var(--ui-accent);
+}
+
+#app .workspace-topbar {
+  border-color: var(--ui-border);
+  background: var(--ui-canvas);
+}
+
+#app .workspace-status-strip,
+#app .operation-status {
+  border-color: var(--ui-border);
+  color: var(--ui-muted);
+  background: #efede7;
+}
+
+#app .page-copy p i,
+#app .workspace-status-strip i {
+  color: #b6b0a6;
+}
+
+/* 通用表面与表单 */
+#app .panel,
+#app .panel.secondary,
+#app .preview-block,
+#app .notice,
+#app .candidate-list > li,
+#app .file-preview,
+#app .compact-list,
+#app .model-replacement-list,
+#app .legacy-box-table-wrap,
+#app .candidate-mode-control,
+#app .candidate-choice,
+#app .branch-name-field,
+#app .group-name-field {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+#app input,
+#app select,
+#app textarea,
+#app .game-text-language-control select,
+#app .duplicate-import-name-field input,
+#app .remap-fields input,
+#app .remap-fields select {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #ffffff;
+}
+
+#app input::placeholder,
+#app textarea::placeholder {
+  color: #aaa49a;
+}
+
+/* 默认按钮保持中性。否则行内名称、备注、标签等业务控件会被误刷成主操作色。 */
+#app button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+#app button:hover:not(:disabled) {
+  border-color: #bfb8ac;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+#app button:disabled {
+  border-color: #ddd9d0;
+  color: #aaa59c;
+  background: #ebe9e3;
+}
+
+#app .secondary-button,
+#app .secondary-command,
+#app .text-button,
+#app .dialog-close-button,
+#app .close-button,
+#app .icon-button,
+#app .detail-icon-button,
+#app .detail-command,
+#app .download-watch-card__close,
+#app .remap-group-tabs button,
+#app .sort-command,
+#app .sort-toggle,
+#app .sort-segment,
+#app .agent-panel button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+#app .secondary-button:hover:not(:disabled),
+#app .secondary-command:hover:not(:disabled),
+#app .text-button:hover:not(:disabled),
+#app .dialog-close-button:hover:not(:disabled),
+#app .close-button:hover:not(:disabled),
+#app .icon-button:hover:not(:disabled),
+#app .detail-icon-button:hover:not(:disabled),
+#app .detail-command:hover:not(:disabled),
+#app .download-watch-card__close:hover:not(:disabled),
+#app .remap-group-tabs button:hover:not(:disabled),
+#app .sort-command:hover:not(:disabled),
+#app .sort-toggle:hover:not(:disabled),
+#app .sort-segment:hover:not(:disabled),
+#app .agent-panel button:hover:not(:disabled) {
+  border-color: #bfb8ac;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+/* 改绑窗口的来源分组是当前编辑对象；单独覆盖旧主题的普通按钮色，避免选中态被吞掉。 */
+#app .remap-group-tabs button.active,
+#app .remap-group-tabs button[aria-selected="true"] {
+  border-color: #c98268;
+  color: #7d3d2b;
+  background: #f8e9e1;
+  box-shadow: inset 0 0 0 1px rgba(201, 130, 104, 0.15);
+  font-weight: 700;
+}
+
+#app .agent-action,
+#app .agent-composer button,
+#app .confirm-plan-button,
+#app .sort-command.primary:not(:disabled),
+#app .dialog-actions .primary-button,
+#app .primary-button,
+#app .import-submit-button {
+  border-color: var(--ui-accent);
+  color: #ffffff;
+  background: var(--ui-accent);
+}
+
+#app .agent-action:hover:not(:disabled),
+#app .agent-composer button:hover:not(:disabled),
+#app .confirm-plan-button:hover:not(:disabled),
+#app .sort-command.primary:hover:not(:disabled),
+#app .dialog-actions .primary-button:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
+}
+
+#app .facts dt {
+  color: var(--ui-muted);
+  background: #f0eee8;
+}
+
+#app .facts dd,
+#app .file-preview li,
+#app .compact-list li,
+#app .model-replacement-list li {
+  color: var(--ui-text-soft);
+  background: #fbfaf7;
+}
+
+/* MOD 库工具栏 */
+#app .search-field,
+#app .filter-select,
+#app .sort-toolbar,
+#app .sort-segments {
+  border-color: var(--ui-border);
+  color: var(--ui-muted);
+  background: #ffffff;
+}
+
+#app .sort-toolbar {
+  background: #f0eee8;
+}
+
+#app .sort-segments {
+  background: #e7e4dc;
+}
+
+#app .sort-segment.active,
+#app .sort-toggle.active,
+#app .branch-priority-button.active {
+  border-color: rgba(217, 119, 87, 0.32);
+  color: #87452f;
+  background: #f4e3da;
+  box-shadow: inset 0 0 0 1px rgba(217, 119, 87, 0.18);
+}
+
+#app .sort-divider {
+  background: var(--ui-border-strong);
+}
+
+/* 搜索与筛选采用稳定网格：搜索框优先占满剩余空间，不再被多个固定筛选器挤断。 */
+#app .browser-primary-row {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.7fr) repeat(3, minmax(150px, 0.72fr)) 34px;
+  width: 100%;
+}
+
+#app .search-field {
+  width: auto;
+  min-width: 0;
+}
+
+#app .search-field input {
+  width: auto !important;
+  min-height: 0;
+  flex: 1 1 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none;
+  color: var(--ui-text);
+}
+
+#app .filter-select select {
+  width: auto !important;
+  min-height: 0;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none;
+}
+
+/* 表格和分支组 */
+#app .batch-toolbar,
+#app .mod-table-scroll,
+#app .mod-table {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+}
+
+#app .batch-toolbar {
+  background: rgba(247, 246, 242, 0.97);
+}
+
+#app .mod-table th,
+#app .legacy-box-table th,
+#app .suggestion-table th,
+#app .file-row.file-header {
+  border-color: var(--ui-border);
+  color: var(--ui-muted);
+  background: #efede7;
+}
+
+#app .mod-table td,
+#app .legacy-box-table td,
+#app .suggestion-table td {
+  border-color: #e8e5de;
+  color: var(--ui-text-soft);
+}
+
+#app .mod-table tbody tr:hover:not(.mod-details-row),
+#app .legacy-box-table tbody tr:hover,
+#app .suggestion-table tbody tr:hover {
+  background: #f5f2ec;
+}
+
+#app .mod-table tbody tr.is-selected:not(.mod-details-row),
+#app .legacy-box-table tbody tr.selected {
+  background: #f7eae3;
+}
+
+#app .status-button {
+  border-color: #aaa49a;
+  color: transparent;
+  background: transparent;
+}
+
+#app .status-button.enabled {
+  border-color: var(--ui-green);
+  color: #ffffff;
+  background: var(--ui-green);
+}
+
+/* 名称、备注和分类按钮是单元格内容，不是提交操作。 */
+#app .inline-value-button,
+#app .category-tag-button,
+#app .branch-group-name,
+#app .drag-handle,
+#app .branch-group-toggle {
+  border-color: transparent;
+  color: inherit;
+  background: transparent;
+}
+
+#app .inline-value-button:hover:not(:disabled),
+#app .category-tag-button:hover:not(:disabled),
+#app .branch-group-name:hover:not(:disabled),
+#app .drag-handle:hover:not(:disabled),
+#app .branch-group-toggle:hover:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+}
+
+#app .mod-name-value,
+#app .name-display,
+#app .name-editor button {
+  color: var(--ui-text) !important;
+}
+
+#app .note-value,
+#app .replacement-summary,
+#app .replacement-summary span,
+#app .replacement-entry-content,
+#app .mod-note,
+#app .effect-recognition-summary {
+  color: var(--ui-text-soft) !important;
+}
+
+#app .category-tag,
+#app .category-tag-button,
+#app .replacement-entry-button {
+  border-color: #d7d2c9;
+  color: #625d56;
+  background: #f3f1eb;
+}
+
+#app .category-tag-button:hover:not(:disabled),
+#app .category-tag-button.active,
+#app .replacement-entry-button:hover:not(:disabled) {
+  border-color: #c5beb2;
+  color: var(--ui-text);
+  background: #e9e6de;
+}
+
+/* 分类按钮只是可点击容器；只有分类标签本身应当带浅底色。 */
+#app .category-tag-button,
+#app .category-tag-button:hover:not(:disabled),
+#app .category-tag-button.active {
+  border-color: transparent !important;
+  color: inherit;
+  background: transparent !important;
+}
+
+#app .category-tag-button:focus-visible,
+#app .category-tag-button.active {
+  outline-color: rgba(217, 119, 87, 0.48);
+}
+
+#app .category-tag {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  border-color: #d7d2c9;
+  color: #625d56;
+  background: #f3f1eb;
+}
+
+#app .replacement-entry-button {
+  border-color: #d8d2c8;
+  color: var(--ui-text-soft);
+  background: #f8f6f1;
+}
+
+#app .replacement-entry-button:hover:not(:disabled),
+#app .replacement-entry-button:focus-visible {
+  border-color: #c6bdb0;
+  background: #f0ece4;
+}
+
+#app .replacement-entry-icon {
+  border-color: #ddd6cc;
+  color: var(--ui-accent);
+}
+
+#app .category-menu {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(71, 60, 49, 0.14);
+}
+
+#app .branch-group-row td {
+  border-color: rgba(217, 119, 87, 0.18);
+  background: #f8efe9;
+}
+
+#app .branch-group-row:hover td,
+#app .branch-group-row.is-selected td {
+  background: #f3e6de;
+}
+
+#app .branch-group-row td:first-child,
+#app .mod-table tbody tr.is-branch td:first-child,
+#app .mod-details-row.is-branch-details td:first-child {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+}
+
+#app .branch-group-toggle,
+#app .branch-group-name,
+#app .branch-group-counts strong {
+  color: #7f432f;
+}
+
+#app .branch-group-label {
+  border-color: rgba(217, 119, 87, 0.28);
+  color: #87452f;
+  background: #f1dcd2;
+}
+
+#app .mod-table tbody tr.is-branch,
+#app .mod-table tbody tr.is-branch:hover,
+#app .mod-details-row.is-branch-details .mod-details-cell {
+  background: #fcf5f1;
+}
+
+#app .branch-group-separator-row td {
+  border-color: rgba(217, 119, 87, 0.3);
+  background: var(--ui-canvas);
+}
+
+#app .mod-table,
+#app .mod-table-scroll,
+#app .mod-table tbody tr,
+#app .mod-table tbody tr:hover:not(.mod-details-row),
+#app .mod-table tbody tr.is-branch,
+#app .mod-table tbody tr.is-branch:hover {
+  background: #ffffff;
+}
+
+#app .mod-table tbody tr.is-selected:not(.mod-details-row),
+#app .mod-table tbody tr.is-selected:hover:not(.mod-details-row) {
+  background: #f4eee7;
+}
+
+#app .mod-table th {
+  background: #f1eee8;
+}
+
+/* 表格操作统一为 Claude 式紧凑细线图标：固定命中区、居中 SVG、无字符替代图标。 */
+#app .actions-column {
+  width: 128px;
+}
+
+#app .mod-actions {
+  padding-right: 8px !important;
+  padding-left: 8px !important;
+}
+
+#app .mod-action-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, 32px);
+  gap: 4px;
+  justify-content: end;
+}
+
+#app .mod-action-buttons.branch-group-actions {
+  grid-template-columns: repeat(3, 32px);
+}
+
+#app .icon-button,
+#app .detail-icon-button,
+#app .status-button,
+#app .branch-group-toggle {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #d4cec4;
+  border-radius: 7px;
+  color: #5f5951;
+  background: #ffffff;
+  line-height: 1;
+}
+
+#app .icon-button .ui-icon,
+#app .detail-icon-button .ui-icon,
+#app .status-button .ui-icon,
+#app .branch-group-toggle .ui-icon,
+#app .drag-handle .ui-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.55;
+}
+
+#app .icon-button:hover:not(:disabled),
+#app .icon-button:focus-visible,
+#app .icon-button.active,
+#app .detail-icon-button:hover:not(:disabled),
+#app .detail-icon-button:focus-visible,
+#app .status-button:hover:not(:disabled),
+#app .status-button:focus-visible,
+#app .branch-group-toggle:hover:not(:disabled),
+#app .branch-group-toggle:focus-visible {
+  border-color: #c7b8ab;
+  color: #87452f;
+  background: #f7eee8;
+}
+
+#app .icon-button.danger-icon {
+  color: #9b5147;
+}
+
+#app .icon-button.danger-icon:hover:not(:disabled),
+#app .icon-button.danger-icon:focus-visible {
+  border-color: #d8afa6;
+  color: #8e4037;
+  background: #fbefec;
+}
+
+/* 原表格的深色覆盖层会把提示文字重设为深色；在浅色主题中固定对比度并向上弹出，避免压住下一行。 */
+#app .mod-table .icon-button[data-tooltip]::after {
+  z-index: 60;
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 7px);
+  border-color: #3d362f;
+  color: #ffffff !important;
+  background: #2d2a26;
+  box-shadow: 0 6px 14px rgba(45, 42, 38, 0.18);
+  pointer-events: none;
+}
+
+#app .status-button {
+  border-color: #b9b2a8;
+  color: #777067;
+  background: #ffffff;
+}
+
+#app .status-button.enabled {
+  border-color: #a9684b;
+  color: #ffffff;
+  background: #a9684b;
+}
+
+#app .status-button.enabled:hover:not(:disabled),
+#app .status-button.enabled:focus-visible {
+  border-color: #8d543c;
+  color: #ffffff;
+  background: #8d543c;
+}
+
+#app .detail-chevron,
+#app .branch-group-chevron {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  transform: rotate(0deg);
+  transition: transform 140ms ease;
+}
+
+#app .detail-chevron.expanded,
+#app .branch-group-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+#app .drag-handle {
+  display: inline-grid;
+  width: 22px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  color: #9a9389 !important;
+  background: transparent;
+}
+
+#app .drag-handle:hover,
+#app .drag-handle:focus-visible {
+  color: #87452f !important;
+  background: transparent;
+}
+
+#app .power-symbol,
+#app .drag-grip {
+  display: none;
+}
+
+#app .mod-details-cell,
+#app .mod-details-grid section,
+#app .replacement-details {
+  background: #fbfaf7;
+}
+
+/* 分支组保留层级，但完全移除旧 Linear 紫色。 */
+#app .branch-group-row,
+#app .branch-group-separator-row td {
+  border-color: rgba(217, 119, 87, 0.3) !important;
+}
+
+#app .branch-group-row td {
+  background: #f8efe9 !important;
+}
+
+#app .branch-group-row:hover td,
+#app .branch-group-row.is-selected td {
+  background: #f3e6de !important;
+}
+
+#app .branch-group-toggle,
+#app .branch-group-name,
+#app .branch-group-counts strong {
+  color: #7f432f !important;
+}
+
+#app .branch-group-label {
+  border-color: rgba(217, 119, 87, 0.28) !important;
+  color: #87452f !important;
+  background: #f1dcd2 !important;
+}
+
+#app .mod-table tbody tr.is-branch,
+#app .mod-table tbody tr.is-branch:hover,
+#app .mod-details-row.is-branch-details .mod-details-cell {
+  background: #fcf5f1 !important;
+}
+
+#app .mod-details-cell,
+#app .mod-details-grid section,
+#app .replacement-details,
+#app .detail-section,
+#app .detail-card {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #fbfaf7;
+}
+
+/* 冲突、设置与弹窗 */
+#app .conflict-layout,
+#app .conflict-detail,
+#app .agent-settings-panel,
+#app .knowledge-settings-panel {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+}
+
+#app .conflict-sidebar {
+  border-color: var(--ui-border);
+  background: #efede7;
+}
+
+#app .conflict-group-button {
+  color: var(--ui-text-soft);
+  background: transparent;
+}
+
+#app .conflict-group-button:hover:not(:disabled) {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+  background: #e6e3dc;
+}
+
+#app .conflict-group-button.selected {
+  border-color: rgba(217, 119, 87, 0.35);
+  color: #743f2c;
+  background: #f2dfd5;
+}
+
+#app .conflict-order-list li,
+#app .conflict-file-details,
+#app .agent-settings-grid,
+#app .credential-status,
+#app .api-key-form,
+#app .knowledge-import,
+#app .knowledge-disclaimer,
+#app .pack-row {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #fbfaf7;
+}
+
+#app .pack-state {
+  background: var(--ui-green) !important;
+}
+
+#app .pack-state.unhealthy {
+  background: var(--ui-red) !important;
+}
+
+#app .pack-title span {
+  border-color: #dbc9c0 !important;
+  color: #8a513b !important;
+  background: #f7ebe5 !important;
+}
+
+#app .knowledge-settings-panel .bundle-button {
+  border-color: var(--ui-accent) !important;
+  color: #ffffff !important;
+  background: var(--ui-accent) !important;
+}
+
+#app .knowledge-settings-panel .delete-button,
+#app .delete-button,
+#app .danger-button {
+  border-color: #cc887d;
+  color: #944238;
+  background: #fbefec;
+}
+
+/* 这些区域先前各自携带深色主题的局部颜色，统一收口到当前暖白主题。 */
+#app .agent-settings-panel,
+#app .analysis-dialog,
+#app .suggestion-dialog,
+#app .category-dialog {
+  background: #ffffff;
+}
+
+#app .summary-strip,
+#app .analysis-section,
+#app .component-table,
+#app .file-table,
+#app .suggestion-table,
+#app .category-list,
+#app .empty-category-state {
+  background: #fbfaf7;
+}
+
+#app .component-row,
+#app .file-row,
+#app .dependency-list li,
+#app .knowledge-list li,
+#app .suggestion-table td,
+#app .category-list li {
+  color: var(--ui-text-soft);
+  background: #ffffff;
+}
+
+#app .file-row.file-header,
+#app .suggestion-table th {
+  color: var(--ui-muted);
+  background: #efede7;
+}
+
+#app .analysis-dialog code,
+#app .file-row details summary,
+#app .warnings summary,
+#app .evidence-list span {
+  border-color: #dbc9c0;
+  color: #8a513b !important;
+  background: #f7ebe5;
+}
+
+#app .category-list li.child-category-row {
+  border-left-color: rgba(217, 119, 87, 0.42);
+}
+
+#app .operation-status {
+  background: #efede7;
+}
+
+#app .operation-copy strong {
+  color: var(--ui-text-soft);
+}
+
+#app .dialog-backdrop,
+#app .category-dialog-backdrop,
+#app .suggestion-backdrop,
+#app .analysis-backdrop {
+  background: rgba(70, 61, 51, 0.32);
+}
+
+#app .confirm-dialog,
+#app .category-dialog,
+#app .suggestion-dialog,
+#app .analysis-dialog {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  box-shadow: 0 20px 60px rgba(62, 51, 41, 0.2);
+}
+
+#app .confirm-dialog > strong,
+#app .enable-conflict-list,
+#app .enable-conflict-list details,
+#app .summary-strip,
+#app .analysis-section,
+#app .component-table,
+#app .file-table,
+#app .category-list li,
+#app .dependency-list li,
+#app .knowledge-list li {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #fbfaf7;
+}
+
+/* AcuAI */
+#app .agent-launcher {
+  border-color: var(--ui-accent);
+  color: #ffffff;
+  background: var(--ui-accent);
+  box-shadow: 0 12px 30px rgba(106, 72, 54, 0.22);
+}
+
+#app .agent-launcher:hover {
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
+}
+
+#app .agent-panel,
+#app .agent-panel header,
+#app .agent-composer,
+#app .agent-status {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+}
+
+#app .agent-panel header {
+  background: #ffffff;
+}
+
+#app .agent-panel header p,
+#app .knowledge-evidence-card a,
+#app .cleanup-folder-button,
+#app .markdown-body a {
+  color: #9a543c !important;
+}
+
+#app .agent-panel .agent-launcher,
+#app .agent-launcher,
+#app .agent-action {
+  border-color: var(--ui-accent) !important;
+  color: #ffffff !important;
+  background: var(--ui-accent) !important;
+}
+
+#app .agent-launcher:hover,
+#app .agent-action:hover {
+  border-color: var(--ui-accent-hover) !important;
+  background: var(--ui-accent-hover) !important;
+}
+
+#app .chat-message.user {
+  border-color: #ddc6b9 !important;
+  background: #eee8df !important;
+}
+
+#app .markdown-body code,
+#app .markdown-body pre {
+  color: #743f2c !important;
+  background: #f1eee7 !important;
+}
+
+#app .markdown-body th {
+  background: #efede7 !important;
+}
+
+#app .recommendation-remove,
+#app .cleanup-review-actions button,
+#app .download-watch-card button {
+  color: #ffffff !important;
+  border-color: var(--ui-accent) !important;
+  background: var(--ui-accent) !important;
+}
+
+#app .cleanup-safety-note,
+#app .cleanup-review-item:hover {
+  background: #f4eee7 !important;
+}
+
+#app .cleanup-safety-note {
+  border-color: var(--ui-accent) !important;
+}
+
+@media (max-width: 1380px) {
+  #app .browser-primary-row {
+    display: flex;
+  }
+
+  #app .search-field {
+    flex: 1 1 340px;
+  }
+}
+
+#app .message-list {
+  background: #f5f3ed;
+}
+
+#app .chat-message,
+#app .welcome-message,
+#app .download-watch-card,
+#app .knowledge-evidence-card,
+#app .cleanup-review-card,
+#app .action-plan-card,
+#app .cleanup-review-item,
+#app .cleanup-review-groups,
+#app .plan-heading,
+#app .plan-targets,
+#app .plan-warnings,
+#app .plan-result {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #ffffff;
+}
+
+#app .chat-message.user {
+  border-color: #ddc6b9;
+  background: #eee8df;
+}
+
+#app .markdown-body code,
+#app .markdown-body pre {
+  border-color: var(--ui-border);
+  color: #743f2c;
+  background: #f1eee7;
+}
+
+#app .markdown-body blockquote {
+  border-color: var(--ui-accent);
+  color: var(--ui-muted);
+}
+
+#app .markdown-body th,
+#app .markdown-body td {
+  border-color: var(--ui-border-strong);
+}
+
+#app .markdown-body th {
+  color: var(--ui-text-soft);
+  background: #efede7;
+}
+
+#app .agent-composer textarea {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #ffffff;
+}
+
+#app .progress-track {
+  background: #d9d5cc;
+}
+
+#app .progress-track span {
+  background: var(--ui-accent);
+}
+
+#app .empty-table-state,
+#app .empty-state {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-muted);
+  background: #f5f3ed;
+}
+
+/* MOD 库筛选/排序折叠入口：放在主题层，避免被旧组件的局部工具栏样式覆盖。 */
+#app .mod-browser-controls {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+#app .toolbar-search-field {
+  width: min(420px, 42%);
+  min-width: 260px;
+  flex: 0 1 420px;
+}
+
+#app .toolbar-disclosure-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+#app .toolbar-disclosure {
+  position: relative;
+}
+
+#app .toolbar-disclosure-trigger {
+  display: grid;
+  min-width: 240px;
+  height: 38px;
+  grid-template-columns: 16px auto minmax(0, 1fr) 16px;
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 7px;
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  font: inherit;
+  text-align: left;
+}
+
+#app .toolbar-disclosure-trigger:hover,
+#app .toolbar-disclosure.expanded .toolbar-disclosure-trigger {
+  border-color: #c5b5a8;
+  background: #f9f5f0;
+}
+
+#app .toolbar-disclosure-title {
+  font-size: 0.83rem;
+  font-weight: 700;
+}
+
+#app .toolbar-disclosure-summary {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-size: 0.77rem;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#app .toolbar-disclosure-chevron {
+  transition: transform 140ms ease;
+}
+
+#app .toolbar-disclosure-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+#app .toolbar-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 7px);
+  left: 0;
+  display: grid;
+  gap: 10px;
+  width: 470px;
+  padding: 11px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  box-shadow: 0 14px 30px rgba(75, 62, 50, 0.13);
+}
+
+#app .sort-popover {
+  right: 0;
+  left: auto;
+  width: 410px;
+  max-width: calc(100vw - 28px);
+}
+
+#app .toolbar-popover .search-field {
+  display: flex;
+  height: 36px;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+#app .toolbar-popover .filter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#app .toolbar-popover .filter-select {
+  display: grid;
+  width: auto;
+  height: 36px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  color: var(--ui-muted);
+  background: #ffffff;
+}
+
+#app .filter-select > span {
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+#app .filter-manage-button {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 30px;
+  gap: 6px;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  color: var(--ui-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 0.76rem;
+}
+
+#app .filter-manage-button:hover:not(:disabled) {
+  color: var(--ui-text);
+  background: transparent;
+}
+
+#app .sort-option-group,
+#app .sort-settings-row,
+#app .sort-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#app .sort-option,
+#app .sort-setting-button {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 5px;
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  font: inherit;
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+
+#app .sort-option:hover:not(:disabled),
+#app .sort-setting-button:hover:not(:disabled) {
+  border-color: #c5b5a8;
+  background: #f8f3ed;
+}
+
+#app .sort-option.active,
+#app .sort-setting-button.active {
+  border-color: rgba(217, 119, 87, 0.38);
+  color: #87452f;
+  background: #f7e8df;
+}
+
+#app .sort-setting-button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+
+#app .sort-action-row {
+  justify-content: flex-end;
+  padding-top: 2px;
+  border-top: 1px solid var(--ui-border);
+}
+
+@media (max-width: 760px) {
+  #app .mod-browser-controls {
+    display: grid;
+  }
+
+  #app .toolbar-search-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #app .toolbar-disclosure-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    justify-content: stretch;
+  }
+
+  #app .toolbar-disclosure-trigger {
+    width: 100%;
+  }
+
+  #app .toolbar-popover {
+    position: static;
+    width: auto;
+    max-width: none;
+    margin-top: 7px;
+  }
+
+  #app .toolbar-popover .filter-grid {
+    grid-template-columns: 1fr;
+  }
+}

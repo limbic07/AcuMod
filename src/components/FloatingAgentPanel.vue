@@ -20,6 +20,7 @@ import {
 } from "../api/agent";
 import { installModFromArchive, openModCleanupCandidateFolder } from "../api/modLibrary";
 import type { ModArchiveImportOutcome } from "../api/modLibrary";
+import UiIcon from "./UiIcon.vue";
 import {
   listenDownloadWatch,
   startDownloadWatch,
@@ -825,8 +826,8 @@ onBeforeUnmount(() => {
                         : '打开所在文件夹'"
                       @click="openCleanupCandidateFolder(cleanup, item)"
                     >
-                      <span v-if="openingCleanupCandidateId === item.candidateId" aria-hidden="true">&#8987;</span>
-                      <span v-else aria-hidden="true">&#128194;</span>
+                      <UiIcon v-if="openingCleanupCandidateId === item.candidateId" class="spinning-icon" name="loader" />
+                      <UiIcon v-else name="folder" />
                     </button>
                   </div>
                 </div>
@@ -1653,6 +1654,202 @@ onBeforeUnmount(() => {
   color: #ffffff;
   border-color: #24745b;
   background: #24745b;
+}
+
+.spinning-icon {
+  animation: icon-spin 0.8s linear infinite;
+}
+
+@keyframes icon-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* AcuAI 保留原滚动、下载发现与计划确认行为，仅更新视觉。 */
+.agent-launcher {
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  border-color: #665bc0;
+  border-radius: 10px;
+  color: #ffffff;
+  background: #5f54b8;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
+}
+
+.agent-launcher:hover {
+  border-color: #8174df;
+  background: #6e62c9;
+}
+
+.agent-panel {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48);
+}
+
+.agent-panel header {
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom-color: var(--ui-border);
+  background: #1b1b1e;
+}
+
+.agent-panel header p {
+  color: #bdb6f5;
+  font-size: 0.7rem;
+}
+
+.agent-panel h2 {
+  color: var(--ui-text);
+  font-size: 0.88rem;
+}
+
+.agent-panel button,
+.agent-panel .close-button,
+.download-watch-card__close {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.agent-panel button:hover:not(:disabled),
+.agent-panel .close-button:hover:not(:disabled),
+.download-watch-card__close:hover:not(:disabled) {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.agent-empty,
+.welcome-message {
+  color: var(--ui-muted);
+}
+
+.message-list {
+  background: #151517;
+}
+
+.chat-message,
+.welcome-message,
+.download-watch-card,
+.knowledge-evidence-card,
+.cleanup-review-card,
+.action-plan-card {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #202024;
+}
+
+.chat-message.user {
+  border-color: rgba(136, 120, 242, 0.36);
+  background: var(--ui-accent-soft);
+}
+
+.message-content,
+.markdown-body,
+.cleanup-item-content,
+.plan-targets,
+.plan-warnings,
+.plan-result,
+.download-watch-card p {
+  color: var(--ui-text-soft);
+}
+
+.knowledge-evidence-card a,
+.cleanup-folder-button,
+.markdown-body :deep(a) {
+  color: #bdb6f5;
+}
+
+.knowledge-evidence-card small,
+.cleanup-safety-note,
+.cleanup-audit-summary,
+.agent-status {
+  color: var(--ui-muted);
+}
+
+.cleanup-review-item,
+.cleanup-review-groups,
+.plan-heading,
+.plan-targets,
+.plan-warnings,
+.plan-result {
+  border-color: var(--ui-border);
+  background: #19191b;
+}
+
+.markdown-body :deep(h1),
+.markdown-body :deep(h2),
+.markdown-body :deep(h3),
+.markdown-body :deep(h4) {
+  color: var(--ui-text);
+}
+
+.markdown-body :deep(code) {
+  color: #d6d1ff;
+  background: #161618;
+}
+
+.markdown-body :deep(pre) {
+  border-color: var(--ui-border-strong);
+  background: #161618;
+}
+
+.markdown-body :deep(blockquote) {
+  border-left-color: var(--ui-accent);
+  color: var(--ui-muted);
+}
+
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  border-color: var(--ui-border-strong);
+}
+
+.markdown-body :deep(th) {
+  color: var(--ui-text-soft);
+  background: #18181a;
+}
+
+.agent-status,
+.agent-error,
+.agent-composer {
+  border-top-color: var(--ui-border);
+  background: #1b1b1e;
+}
+
+.agent-error,
+.plan-error {
+  color: #ee918c;
+  background: var(--ui-red-soft);
+}
+
+.agent-composer {
+  padding: 10px;
+}
+
+.agent-composer textarea {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #171719;
+}
+
+.agent-composer textarea::placeholder {
+  color: #5f5e66;
+}
+
+.agent-composer button,
+.agent-panel .confirm-plan-button {
+  border-color: #665bc0;
+  color: #f5f3ff;
+  background: #5f54b8;
+}
+
+.agent-panel .confirm-plan-button.danger {
+  border-color: rgba(232, 120, 115, 0.45);
+  color: #ffc0bc;
+  background: rgba(232, 120, 115, 0.14);
 }
 
 @media (max-width: 520px) {

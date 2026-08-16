@@ -303,6 +303,56 @@ onMounted(() => {
   color: #17613f;
 }
 
+.agent-settings-panel {
+  border-color: var(--ui-border);
+  background: #171719;
+}
+
+.agent-settings-heading h2,
+.credential-status strong {
+  color: var(--ui-text);
+}
+
+.agent-settings-heading p,
+.agent-settings-grid span,
+.credential-status span,
+.api-key-form label,
+.settings-message {
+  color: var(--ui-muted);
+  font-size: 0.78rem;
+}
+
+.agent-settings-panel button {
+  min-height: 30px;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.agent-settings-panel button:hover:not(:disabled) {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.agent-settings-grid select,
+.api-key-form input {
+  min-height: 34px;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #171719;
+}
+
+.secondary-command,
+.settings-message.error {
+  color: #ee918c;
+  background: var(--ui-red-soft);
+}
+
+.settings-message.success {
+  color: var(--ui-green);
+}
+
 @media (max-width: 760px) {
   .agent-settings-heading {
     display: grid;

@@ -2584,6 +2584,9 @@ onBeforeUnmount(() => {
           isOperationInProgress
         "
         :agent-open="isAgentPanelOpen"
+        :game-status-label="statusLabel"
+        :game-status-class="statusClass"
+        :game-path="gameStatus?.path ?? null"
         @refresh="refreshCurrentWorkspace"
         @toggle-agent="isAgentPanelOpen = !isAgentPanelOpen"
       />
@@ -3166,7 +3169,10 @@ onBeforeUnmount(() => {
       <div class="preview-block library-preview">
         <div class="library-controls">
         <div class="section-title-row">
-          <h3>已安装 MOD</h3>
+          <div class="library-title-copy">
+            <h2>全部 MOD</h2>
+            <span>{{ installedMods.length }} 个已安装 · {{ enabledModCount }} 个已启用</span>
+          </div>
           <div class="section-actions">
             <button
               type="button"
@@ -3218,7 +3224,7 @@ onBeforeUnmount(() => {
         />
         <p v-if="categoryError && !isCategoryManagerOpen" class="error">{{ categoryError }}</p>
         <p v-if="installedMods.length" class="hint">
-          显示 {{ displayedInstalledMods.length }} / {{ installedMods.length }} 个 MOD；手动排序只影响 MOD 库浏览顺序，不影响冲突优先级。
+          当前显示 {{ displayedInstalledMods.length }} / {{ installedMods.length }}；浏览排序不影响冲突覆盖优先级。
         </p>
         </div>
         <ModLibraryTable
@@ -3536,7 +3542,16 @@ onBeforeUnmount(() => {
 
   <div v-if="duplicateImportRequest" class="dialog-backdrop" role="presentation">
     <section class="confirm-dialog action-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="duplicate-import-title">
-      <h2 id="duplicate-import-title">发现同名 MOD</h2>
+      <div class="remap-dialog-heading">
+        <h2 id="duplicate-import-title">发现同名 MOD</h2>
+        <button
+          type="button"
+          class="dialog-close-button"
+          :disabled="isInstallingMod || isInstallingArchive"
+          aria-label="关闭"
+          @click="closeDuplicateImportDialog()"
+        ><span aria-hidden="true">&times;</span></button>
+      </div>
       <p class="confirmation-message">
         “{{ duplicateImportRequest.existingName }}”已在本地 MOD 库中。是否使用新名称作为独立 MOD 导入？
       </p>
@@ -3574,7 +3589,12 @@ onBeforeUnmount(() => {
       tabindex="-1"
       @keydown.esc.prevent="finishConfirmation(false)"
     >
-      <h2 id="action-confirm-title">{{ confirmationRequest.title }}</h2>
+      <div class="remap-dialog-heading">
+        <h2 id="action-confirm-title">{{ confirmationRequest.title }}</h2>
+        <button type="button" class="dialog-close-button" aria-label="关闭" @click="finishConfirmation(false)">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
       <p class="confirmation-message">{{ confirmationRequest.message }}</p>
       <ul v-if="confirmationRequest.details?.length" class="compact-list confirmation-details">
         <li v-for="detail in confirmationRequest.details" :key="detail">{{ detail }}</li>
@@ -3613,7 +3633,12 @@ onBeforeUnmount(() => {
   </div>
   <div v-if="pendingDropPath" class="dialog-backdrop" role="presentation">
     <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="drop-confirm-title">
-      <h2 id="drop-confirm-title">确认导入 MOD</h2>
+      <div class="remap-dialog-heading">
+        <h2 id="drop-confirm-title">确认导入 MOD</h2>
+        <button type="button" class="dialog-close-button" aria-label="关闭" @click="cancelDroppedImport">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
       <p>是否导入以下文件夹或压缩包？</p>
       <strong>{{ pendingDropPath }}</strong>
       <div class="section-actions">
@@ -3629,16 +3654,16 @@ onBeforeUnmount(() => {
 .app-shell {
   display: grid;
   height: 100vh;
-  grid-template-columns: 188px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   overflow: hidden;
-  background: #f4f7f6;
+  background: var(--ui-canvas);
 }
 
 .app-workspace {
   display: block;
   height: 100vh;
   width: 100%;
-  max-width: calc(100vw - 188px);
+  max-width: calc(100vw - 220px);
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -3649,7 +3674,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 20px 24px 44px;
+  padding: 18px 22px 40px;
   overflow: visible;
 }
 
@@ -3684,7 +3709,8 @@ onBeforeUnmount(() => {
 .library-controls {
   display: grid;
   gap: 10px;
-  padding: 20px 24px 12px;
+  padding: 15px 20px 10px;
+  border-bottom: 1px solid var(--ui-border);
 }
 
 .library-preview :deep(.mod-table-region) {
@@ -4755,6 +4781,447 @@ button.danger:hover {
   background: #ffffff;
 }
 
+/* 暗色桌面外观只作用于 App 自己管理的页面容器；组件内部由各组件独立维护。 */
+.app-workspace,
+.workspace-content,
+.library-panel {
+  background: var(--ui-canvas);
+}
+
+h1,
+h2,
+h3 {
+  color: var(--ui-text);
+}
+
+h1 {
+  font-size: 1.15rem;
+}
+
+h2 {
+  font-size: 0.96rem;
+  font-weight: 630;
+}
+
+h3 {
+  font-size: 0.84rem;
+  font-weight: 620;
+}
+
+.panel {
+  padding: 18px;
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: #171719;
+  box-shadow: none;
+}
+
+.panel + .panel {
+  margin-top: 12px;
+}
+
+.panel.secondary {
+  background: #171719;
+}
+
+.panel-heading {
+  align-items: center;
+  gap: 14px;
+}
+
+.panel-heading p,
+.hint,
+.selection-count,
+.remap-dialog-heading p,
+.remap-target-search small {
+  color: var(--ui-dim);
+  font-size: 0.78rem;
+}
+
+label,
+dt,
+.game-text-language-control,
+.remap-fields label > span {
+  color: var(--ui-muted);
+  font-size: 0.78rem;
+}
+
+input,
+select {
+  min-height: 34px;
+  padding: 0 10px;
+  border-color: var(--ui-border-strong);
+  border-radius: 5px;
+  color: var(--ui-text-soft);
+  background: #171719;
+  font-size: 0.82rem;
+}
+
+input::placeholder {
+  color: #5d5c64;
+}
+
+button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-color: #665bc0;
+  border-radius: 5px;
+  color: #f5f3ff;
+  background: #5f54b8;
+  font-size: 0.78rem;
+  font-weight: 580;
+}
+
+button:hover:not(:disabled) {
+  border-color: #8174df;
+  background: #6e62c9;
+}
+
+button:disabled {
+  border-color: #34343a;
+  color: #65646c;
+  background: #202023;
+}
+
+.secondary-button,
+.text-button,
+.dialog-close-button,
+.remap-group-tabs button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.secondary-button:hover:not(:disabled),
+.text-button:hover:not(:disabled),
+.dialog-close-button:hover:not(:disabled),
+.remap-group-tabs button:hover:not(:disabled) {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.danger-button,
+button.danger {
+  border-color: rgba(232, 120, 115, 0.4);
+  color: #f0a09b;
+  background: var(--ui-red-soft);
+}
+
+.danger-button:hover:not(:disabled),
+button.danger:hover:not(:disabled) {
+  border-color: rgba(232, 120, 115, 0.65);
+  color: #ffc0bc;
+  background: rgba(232, 120, 115, 0.16);
+}
+
+.path-form {
+  gap: 7px;
+  margin-top: 18px;
+}
+
+.path-row,
+.section-actions {
+  gap: 7px;
+}
+
+.legacy-box-import {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top-color: var(--ui-border);
+}
+
+.facts {
+  margin-top: 16px;
+  border-color: var(--ui-border);
+}
+
+.facts div {
+  min-height: 38px;
+  border-color: var(--ui-border);
+}
+
+.facts dt,
+.facts dd {
+  padding: 9px 10px;
+  overflow-wrap: anywhere;
+}
+
+.facts dt {
+  color: var(--ui-dim);
+  background: #151517;
+}
+
+.facts dd {
+  color: var(--ui-text-soft);
+  background: #19191b;
+}
+
+.status-pill {
+  min-width: 72px;
+  padding: 4px 8px;
+  border-color: var(--ui-border-strong);
+  border-radius: 10px;
+  color: var(--ui-muted);
+  background: var(--ui-surface);
+  font-size: 0.73rem;
+}
+
+.status-pill.success {
+  border-color: rgba(85, 196, 141, 0.28);
+  color: var(--ui-green);
+  background: var(--ui-green-soft);
+}
+
+.status-pill.warning {
+  border-color: rgba(229, 189, 95, 0.3);
+  color: var(--ui-yellow);
+  background: var(--ui-yellow-soft);
+}
+
+.notice,
+.preview-block,
+.candidate-list > li {
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: #171719;
+}
+
+.preview-block {
+  padding: 14px;
+}
+
+.success-notice {
+  border-color: rgba(85, 196, 141, 0.3);
+  background: var(--ui-green-soft);
+}
+
+.warning-notice,
+.remap-disabled-hint,
+.remap-warnings li {
+  border-color: rgba(229, 189, 95, 0.32);
+  color: #d8b45c;
+  background: var(--ui-yellow-soft);
+}
+
+.error,
+.drag-error {
+  border-color: rgba(232, 120, 115, 0.35);
+  color: #ee918c;
+  background: var(--ui-red-soft);
+}
+
+.file-preview,
+.compact-list,
+.model-replacement-list,
+.legacy-box-table-wrap {
+  border-color: var(--ui-border);
+  background: #171719;
+}
+
+.file-preview li,
+.compact-list li,
+.model-replacement-list li {
+  border-color: var(--ui-border);
+  color: var(--ui-muted);
+  background: #19191b;
+}
+
+.file-preview strong,
+.compact-list strong,
+.model-replacement-list strong {
+  color: var(--ui-text-soft);
+}
+
+.legacy-box-table th {
+  border-color: var(--ui-border);
+  color: var(--ui-dim);
+  background: #141416;
+}
+
+.legacy-box-table td {
+  border-color: #25252a;
+  color: var(--ui-text-soft);
+}
+
+.legacy-box-table tbody tr:hover,
+.legacy-box-table tbody tr.selected {
+  background: var(--ui-accent-soft);
+}
+
+.candidate-mode-control,
+.candidate-choice,
+.branch-name-field,
+.group-name-field {
+  border-color: var(--ui-border);
+  color: var(--ui-text-soft);
+  background: #19191b;
+}
+
+.library-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.library-controls {
+  gap: 8px;
+}
+
+.library-controls > .section-title-row {
+  min-height: 32px;
+  align-items: center;
+}
+
+.library-controls > .section-title-row h3 {
+  font-size: 0.95rem;
+}
+
+.library-title-copy {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.library-title-copy h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.library-title-copy span {
+  color: var(--ui-dim);
+  font-size: 0.78rem;
+}
+
+.library-preview :deep(.batch-toolbar),
+.library-preview :deep(.mod-table-scroll) {
+  border-color: var(--ui-border);
+}
+
+.conflict-layout {
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: #171719;
+}
+
+.conflict-sidebar {
+  padding: 16px;
+  border-right-color: var(--ui-border);
+  background: #151517;
+}
+
+.conflict-sidebar-heading span,
+.conflict-order-number {
+  border-color: rgba(136, 120, 242, 0.38);
+  color: #d7d1ff;
+  background: var(--ui-accent-soft);
+}
+
+.conflict-group-button {
+  padding: 10px;
+  border-color: transparent;
+  color: var(--ui-text-soft);
+  background: transparent;
+}
+
+.conflict-group-button:hover:not(:disabled) {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+  background: var(--ui-surface);
+}
+
+.conflict-group-button.selected {
+  border-color: rgba(136, 120, 242, 0.4);
+  color: var(--ui-text);
+  background: var(--ui-accent-soft);
+}
+
+.conflict-group-button span,
+.conflict-order-list li span {
+  color: var(--ui-muted);
+}
+
+.conflict-detail {
+  padding: 22px;
+}
+
+.conflict-order-list li,
+.conflict-file-details {
+  border-color: var(--ui-border);
+  background: #19191b;
+}
+
+.shared-model-targets {
+  border-left-color: var(--ui-yellow);
+  background: var(--ui-yellow-soft);
+}
+
+.shared-model-targets strong,
+.shared-model-targets span {
+  color: #d3b368;
+}
+
+.drag-overlay {
+  background: rgba(67, 54, 155, 0.3);
+}
+
+.drag-overlay > div {
+  border-color: var(--ui-accent);
+  color: #d9d4ff;
+  background: var(--ui-surface);
+}
+
+.dialog-backdrop {
+  z-index: 80;
+  background: rgba(5, 5, 7, 0.74);
+  backdrop-filter: blur(2px);
+}
+
+.confirm-dialog {
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 40px);
+  padding: 20px;
+  border-color: var(--ui-border-strong);
+  border-radius: 8px;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.confirm-dialog p,
+.confirmation-details,
+.enable-conflict-list ul {
+  color: var(--ui-muted);
+}
+
+.confirm-dialog > strong,
+.enable-conflict-list,
+.enable-conflict-list details {
+  border-color: var(--ui-border);
+  background: #171719;
+}
+
+.duplicate-import-name-field,
+.enable-conflict-list summary {
+  color: var(--ui-text-soft);
+}
+
+.dialog-close-button {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  flex-basis: 30px;
+  color: var(--ui-muted);
+  font-size: 1rem;
+}
+
+.remap-group-tabs button.active {
+  border-color: rgba(136, 120, 242, 0.5);
+  color: #dad5ff;
+  background: var(--ui-accent-soft);
+}
+
 @media (max-width: 760px) {
   .app-shell {
     height: auto;
@@ -4790,7 +5257,7 @@ button.danger:hover {
 
   .conflict-sidebar {
     border-right: 0;
-    border-bottom: 1px solid #d9e2df;
+    border-bottom: 1px solid var(--ui-border);
   }
 
   .conflict-order-list li {
@@ -4841,11 +5308,11 @@ button.danger:hover {
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
   font-size: 16px;
-  line-height: 24px;
+  line-height: 1.45;
   font-weight: 400;
 
-  color: #17211f;
-  background: #f4f7f6;
+  color: var(--ui-text);
+  background: var(--ui-canvas);
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -4862,5 +5329,6 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  overflow: hidden;
 }
 </style>

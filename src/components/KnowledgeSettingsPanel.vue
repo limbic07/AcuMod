@@ -369,6 +369,78 @@ onMounted(() => {
   color: #17613f;
 }
 
+.knowledge-settings-panel {
+  border-color: var(--ui-border);
+  background: #171719;
+}
+
+.knowledge-heading h2,
+.pack-title strong {
+  color: var(--ui-text);
+}
+
+.knowledge-heading p,
+.knowledge-disclaimer,
+.knowledge-empty,
+.knowledge-message,
+.pack-summary > p,
+.pack-facts {
+  color: var(--ui-muted);
+}
+
+.knowledge-import,
+.knowledge-disclaimer,
+.pack-row {
+  border-color: var(--ui-border);
+  background: #19191b;
+}
+
+.knowledge-import input {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #171719;
+}
+
+.knowledge-settings-panel button,
+.knowledge-settings-panel .bundle-button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.knowledge-settings-panel button:hover:not(:disabled) {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.pack-state {
+  background: var(--ui-green);
+}
+
+.pack-state.unhealthy {
+  background: var(--ui-red);
+}
+
+.pack-title span {
+  border-color: rgba(136, 120, 242, 0.3);
+  color: #cec8ff;
+  background: var(--ui-accent-soft);
+}
+
+.knowledge-settings-panel .delete-button,
+.knowledge-settings-panel .delete-button.confirming,
+.pack-summary .pack-error,
+.knowledge-message.error {
+  border-color: rgba(232, 120, 115, 0.38);
+  color: #ee918c;
+  background: var(--ui-red-soft);
+}
+
+.knowledge-message.success {
+  color: var(--ui-green);
+}
+
 @media (max-width: 760px) {
   .knowledge-import > div,
   .pack-row {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UiIcon from "./UiIcon.vue";
+
 export type WorkspaceView = "library" | "import" | "conflicts" | "settings";
 
 defineProps<{
@@ -16,12 +18,21 @@ defineEmits<{
 <template>
   <aside class="app-sidebar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">A</span>
+      <span class="brand-mark" aria-hidden="true"><UiIcon name="layers" /></span>
       <div>
         <strong>Acumod</strong>
-        <span>Acumen MOD Manager</span>
+        <span>MOD Manager</span>
       </div>
     </div>
+
+    <button
+      type="button"
+      class="import-shortcut"
+      :class="{ active: activeView === 'import' }"
+      @click="$emit('select', 'import')"
+    >
+      <span><UiIcon name="plus" />导入 MOD</span>
+    </button>
 
     <nav class="workspace-nav" aria-label="主导航">
       <p>工作区</p>
@@ -30,14 +41,7 @@ defineEmits<{
         :class="{ active: activeView === 'library' }"
         @click="$emit('select', 'library')"
       >
-        MOD 库
-      </button>
-      <button
-        type="button"
-        :class="{ active: activeView === 'import' }"
-        @click="$emit('select', 'import')"
-      >
-        导入 MOD
+        <span><UiIcon name="library" />MOD 库</span>
       </button>
       <button
         type="button"
@@ -45,15 +49,17 @@ defineEmits<{
         :class="{ active: activeView === 'conflicts' }"
         @click="$emit('select', 'conflicts')"
       >
-        <span>冲突管理</span>
-        <strong>{{ conflictCount }}</strong>
+        <span><UiIcon name="layers" />冲突管理</span>
+        <strong v-if="conflictCount">{{ conflictCount }}</strong>
       </button>
+
+      <p class="tools-label">工具</p>
       <button
         type="button"
         :class="{ active: activeView === 'settings' }"
         @click="$emit('select', 'settings')"
       >
-        设置
+        <span><UiIcon name="settings" />设置</span>
       </button>
     </nav>
 
@@ -69,28 +75,28 @@ defineEmits<{
   display: flex;
   min-height: 100vh;
   flex-direction: column;
-  padding: 24px 16px;
-  border-right: 1px solid #d7e0dc;
-  background: #f7faf8;
+  padding: 14px 12px 12px;
+  border-right: 1px solid var(--ui-border);
+  background: var(--ui-sidebar);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 8px;
+  gap: 9px;
+  height: 40px;
+  padding: 0 7px;
 }
 
 .brand-mark {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: 29px;
+  height: 29px;
   place-items: center;
-  border: 1px solid #1d6f55;
-  border-radius: 7px;
-  color: #ffffff;
-  background: #24745b;
-  font-size: 0.9rem;
+  border: 1px solid #45444c;
+  border-radius: 6px;
+  color: #dedbe8;
+  background: linear-gradient(145deg, #303035, #1d1d20);
   font-weight: 800;
 }
 
@@ -100,70 +106,126 @@ defineEmits<{
 }
 
 .brand strong {
-  color: #17211f;
-  font-size: 1rem;
+  color: var(--ui-text);
+  font-size: 1.04rem;
+  font-weight: 640;
 }
 
 .brand span:last-child {
-  color: #61756f;
-  font-size: 0.72rem;
+  color: var(--ui-dim);
+  font-size: 0.76rem;
+}
+
+.import-shortcut {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding: 0 9px;
+  border: 1px solid #403e49;
+  border-radius: var(--ui-radius);
+  color: #e6e4eb;
+  background: #29282f;
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.import-shortcut > span,
+.workspace-nav button > span {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.import-shortcut:hover,
+.import-shortcut.active {
+  border-color: #57526e;
+  color: #ffffff;
+  background: #34313f;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid #4b4a51;
+  border-radius: 4px;
+  color: var(--ui-dim);
+  background: #222225;
+  font: inherit;
+  font-size: 0.65rem;
 }
 
 .workspace-nav {
   display: grid;
-  gap: 4px;
-  margin-top: 40px;
+  gap: 2px;
+  margin-top: 16px;
 }
 
 .workspace-nav > p {
-  margin: 0 0 6px;
-  padding: 0 8px;
-  color: #72837e;
-  font-size: 0.72rem;
+  margin: 0 0 5px;
+  padding: 0 9px;
+  color: var(--ui-dim);
+  font-size: 0.78rem;
   font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.workspace-nav > p.tools-label {
+  margin-top: 12px;
 }
 
 .workspace-nav button {
   display: flex;
-  min-height: 38px;
+  min-height: 34px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 6px;
-  color: #435650;
+  border-radius: 5px;
+  color: #aaa9b0;
   background: transparent;
   font: inherit;
-  font-weight: 650;
+  font-size: 1rem;
+  font-weight: 540;
   text-align: left;
   cursor: pointer;
 }
 
 .workspace-nav button:hover {
-  color: #17613f;
-  background: #edf5f1;
+  color: #e4e3e8;
+  background: #202023;
 }
 
 .workspace-nav button.active {
-  border-color: #b9d8ca;
-  color: #17613f;
-  background: #e6f3ec;
+  border-color: rgba(255, 255, 255, 0.025);
+  color: #f1f0f4;
+  background: #2a292e;
+}
+
+.workspace-nav button :deep(.ui-icon) {
+  color: #77767f;
+}
+
+.workspace-nav button.active :deep(.ui-icon) {
+  color: #b9b2ef;
 }
 
 .workspace-nav .conflict-link strong {
   display: inline-flex;
-  width: 22px;
-  min-width: 22px;
-  height: 22px;
-  padding: 1px 0 0;
-  flex: 0 0 22px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   align-items: center;
   justify-content: center;
-  border: 1px solid #d4ded9;
-  border-radius: 50%;
-  color: #17613f;
-  background: #ffffff;
-  font-size: 0.76rem;
+  border: 0;
+  border-radius: 9px;
+  color: #d8d2ff;
+  background: var(--ui-accent-soft);
+  font-size: 0.72rem;
   line-height: 1;
   text-align: center;
 }
@@ -172,49 +234,56 @@ defineEmits<{
   display: grid;
   gap: 4px;
   margin-top: auto;
-  padding: 14px 8px 0;
-  border-top: 1px solid #dfe7e3;
+  padding: 11px 8px 0;
+  border-top: 1px solid var(--ui-border);
 }
 
 .game-state span {
-  color: #72837e;
-  font-size: 0.72rem;
+  color: var(--ui-dim);
+  font-size: 0.74rem;
   font-weight: 700;
 }
 
 .game-state strong {
-  color: #435650;
-  font-size: 0.85rem;
+  color: var(--ui-muted);
+  font-size: 0.84rem;
 }
 
 .game-state strong.success {
-  color: #17613f;
+  color: var(--ui-green);
 }
 
 .game-state strong.warning {
-  color: #9a5b00;
+  color: var(--ui-yellow);
 }
 
 @media (max-width: 760px) {
   .app-sidebar {
     min-height: 0;
     gap: 16px;
-    padding: 16px;
+    padding: 8px 10px;
     border-right: 0;
-    border-bottom: 1px solid #d7e0dc;
+    border-bottom: 1px solid var(--ui-border);
   }
 
   .workspace-nav {
     display: flex;
     min-width: 0;
     gap: 6px;
-    margin-top: 0;
+    margin: 0;
     overflow-x: auto;
   }
 
   .workspace-nav > p,
-  .game-state {
+  .game-state,
+  .import-shortcut kbd,
+  .brand > div {
     display: none;
+  }
+
+  .import-shortcut {
+    width: auto;
+    margin: 0 0 0 auto;
   }
 
   .workspace-nav button {

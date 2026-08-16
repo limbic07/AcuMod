@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import type { ModCategory } from "../api/modLibrary";
+import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -124,7 +125,7 @@ watch(
           data-tooltip="关闭"
           @click="$emit('close')"
         >
-          <span aria-hidden="true">&#215;</span>
+          <UiIcon name="close" />
         </button>
       </header>
 
@@ -185,7 +186,7 @@ watch(
                 data-tooltip="新建子分类"
                 @click="startCreatingChild(category)"
               >
-                <span aria-hidden="true">+</span>
+                <UiIcon name="plus" />
               </button>
               <button
                 type="button"
@@ -195,7 +196,7 @@ watch(
                 data-tooltip="重命名"
                 @click="startRenaming(category)"
               >
-                <span aria-hidden="true">&#9998;</span>
+                <UiIcon name="edit" />
               </button>
               <button
                 type="button"
@@ -205,7 +206,7 @@ watch(
                 data-tooltip="删除"
                 @click="$emit('delete', category)"
               >
-                <span aria-hidden="true">&#128465;</span>
+                <UiIcon name="trash" />
               </button>
             </div>
           </template>
@@ -418,6 +419,80 @@ button:disabled {
   border-top: 1px solid #e7eeeb;
   color: #61756f;
   font-size: 0.86rem;
+}
+
+.category-dialog-backdrop {
+  z-index: 80;
+  background: rgba(5, 5, 7, 0.74);
+  backdrop-filter: blur(2px);
+}
+
+.category-dialog {
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 40px);
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.category-dialog-header {
+  border-color: var(--ui-border);
+}
+
+.category-dialog-header h2,
+.category-list li {
+  color: var(--ui-text);
+}
+
+.category-dialog-header p,
+.empty-category-state {
+  color: var(--ui-muted);
+}
+
+.create-category-form input,
+.create-category-form select,
+.category-row-actions input,
+.category-row-actions select {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #171719;
+}
+
+.category-dialog button,
+.icon-button,
+.secondary-button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.category-dialog button:hover:not(:disabled),
+.icon-button:hover:not(:disabled) {
+  border-color: #55545c;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+}
+
+.category-list,
+.category-list li,
+.empty-category-state {
+  border-color: var(--ui-border);
+}
+
+.category-list li.child-category-row {
+  border-left-color: rgba(136, 120, 242, 0.38);
+}
+
+.icon-button.danger-icon,
+.category-error {
+  color: #ee918c;
+}
+
+.icon-button[data-tooltip]::after {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #29292d;
 }
 
 @media (max-width: 540px) {

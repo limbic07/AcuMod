@@ -436,6 +436,99 @@ code {
   margin-top: 10px;
 }
 
+.analysis-backdrop {
+  z-index: 80;
+  background: rgba(5, 5, 7, 0.74);
+  backdrop-filter: blur(2px);
+}
+
+.analysis-dialog {
+  max-width: calc(100vw - 40px);
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.analysis-dialog > header {
+  border-color: var(--ui-border);
+}
+
+.analysis-dialog header h2,
+.analysis-section h3,
+.component-row strong,
+.file-row strong {
+  color: var(--ui-text);
+}
+
+.analysis-dialog header p,
+.analysis-state,
+.analysis-message,
+.limit-note,
+.file-row details ul,
+.file-row details p,
+.warnings ul {
+  color: var(--ui-muted);
+}
+
+.close-button,
+.analysis-state button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.analysis-state.error {
+  color: #ee918c;
+  background: var(--ui-red-soft);
+}
+
+.summary-strip,
+.summary-strip div,
+.analysis-section,
+.component-table,
+.component-row,
+.file-table,
+.file-row,
+.dependency-list,
+.dependency-list li,
+.knowledge-list,
+.knowledge-list li {
+  border-color: var(--ui-border);
+}
+
+.summary-strip,
+.analysis-section,
+.component-table,
+.file-table {
+  background: #171719;
+}
+
+.component-row,
+.file-row,
+.dependency-list li,
+.knowledge-list li {
+  color: var(--ui-text-soft);
+  background: #19191b;
+}
+
+.file-row.file-header {
+  color: var(--ui-dim);
+  background: #141416;
+}
+
+.section-heading input {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: #171719;
+}
+
+code,
+.file-row details summary,
+.warnings summary {
+  color: #bdb6f5;
+}
+
 @media (max-width: 860px) {
   .analysis-backdrop {
     padding: 8px;

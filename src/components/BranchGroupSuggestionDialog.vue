@@ -441,6 +441,93 @@ input:disabled {
   cursor: not-allowed;
 }
 
+.suggestion-backdrop {
+  z-index: 80;
+  background: rgba(5, 5, 7, 0.74);
+  backdrop-filter: blur(2px);
+}
+
+.suggestion-dialog {
+  max-width: calc(100vw - 40px);
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.suggestion-heading h2,
+.suggestion-table strong {
+  color: var(--ui-text);
+}
+
+.suggestion-heading p,
+.select-all-row,
+.member-list span,
+.empty-state {
+  color: var(--ui-muted);
+}
+
+.close-button,
+.secondary-button,
+.dialog-actions .secondary-button {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text-soft);
+  background: var(--ui-surface);
+}
+
+.dialog-actions .primary-button {
+  border-color: #665bc0;
+  color: #f5f3ff;
+  background: #5f54b8;
+}
+
+.suggestion-table-wrap,
+.suggestion-table th,
+.suggestion-table td {
+  border-color: var(--ui-border);
+}
+
+.suggestion-table {
+  color: var(--ui-text-soft);
+  background: #171719;
+}
+
+.suggestion-table th {
+  color: var(--ui-dim);
+  background: #141416;
+}
+
+.suggestion-table tbody tr:hover {
+  background: var(--ui-accent-soft);
+}
+
+.group-name-input {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+  background: #171719;
+}
+
+.evidence-list span {
+  border-color: rgba(136, 120, 242, 0.3);
+  color: #c9c2ff;
+  background: var(--ui-accent-soft);
+}
+
+.empty-state {
+  border-color: var(--ui-border-strong);
+}
+
+.error-message {
+  color: #ee918c;
+}
+
+button:disabled,
+input:disabled {
+  border-color: var(--ui-border);
+  color: #5f5e66;
+  background: #19191b;
+}
+
 @media (max-width: 760px) {
   .suggestion-backdrop {
     padding: 12px;

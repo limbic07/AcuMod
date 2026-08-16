@@ -117,6 +117,35 @@ const elapsedLabel = computed(() => {
   white-space: nowrap;
 }
 
+.operation-status {
+  min-height: 30px;
+  padding: 5px 20px;
+  border-bottom-color: var(--ui-border);
+  background: #151517;
+}
+
+.operation-copy strong {
+  color: #d9d4ff;
+  font-size: 0.77rem;
+}
+
+.operation-copy span,
+.operation-copy small,
+.progress-count,
+.elapsed {
+  color: var(--ui-muted);
+  font-size: 0.73rem;
+}
+
+.progress-track {
+  height: 4px;
+  background: #2c2b31;
+}
+
+.progress-track span {
+  background: var(--ui-accent);
+}
+
 @media (max-width: 760px) {
   .operation-status {
     align-items: flex-start;

@@ -486,6 +486,14 @@ body,
   outline-color: rgba(217, 119, 87, 0.48);
 }
 
+/* 后台任务会暂时禁用整张表；文字型按钮禁用时仍应保持单元格原有底色。 */
+#app .inline-value-button:disabled,
+#app .branch-group-name:disabled {
+  border-color: transparent;
+  color: inherit;
+  background: transparent;
+}
+
 #app .category-tag {
   display: inline-flex;
   width: fit-content;
@@ -498,6 +506,12 @@ body,
 #app .replacement-entry-button {
   border-color: #d8d2c8;
   color: var(--ui-text-soft);
+  background: #f8f6f1;
+}
+
+#app .replacement-entry-button:disabled {
+  border-color: #d8d2c8;
+  color: #8b857c;
   background: #f8f6f1;
 }
 

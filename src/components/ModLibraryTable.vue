@@ -58,7 +58,6 @@ const emit = defineEmits<{
   disable: [mod: InstalledModSummary];
   uninstall: [mod: InstalledModSummary];
   manageRemap: [mod: InstalledModSummary];
-  manageEffect: [mod: InstalledModSummary];
   analyze: [mod: InstalledModSummary];
   reorder: [modIds: string[], targetModIds: string[], placeAfter: boolean];
   batchEnable: [mods: InstalledModSummary[]];
@@ -441,20 +440,24 @@ function hasRemappableTarget(mod: InstalledModSummary) {
   return mod.originalModelReplacements.some((replacement) => supportedKinds.has(replacement.modelKind));
 }
 
-/** 刷新时由 Rust 重新按路径计算，列表只负责压缩成用户可读的风险摘要。 */
-function effectRecognitionSummary(mod: InstalledModSummary) {
+/**
+ * Rust 已按稳定路径完成文件识别；列表只展示能可靠归属到当前武器或共享触发场景的结论。
+ * EVWP 和泛武器 EFX 仅能说明存在配置/资源，不能判断影响范围，因此不向用户单独展示。
+ */
+function effectRecognitionSummary(mod: InstalledModSummary): string | null {
   const summary = mod.effectRecognition;
-  if (!summary.effectFileCount) {
-    return "特效：无特效资源";
-  }
   const parts: string[] = [];
-  if (summary.localWeaponEffectCount) parts.push(`本地武器 ${summary.localWeaponEffectCount}`);
-  if (summary.globalWeaponEffectCount) parts.push(`全局武器 ${summary.globalWeaponEffectCount}`);
-  if (summary.globalCriticalEffectCount) parts.push(`会心 ${summary.globalCriticalEffectCount}`);
-  if (summary.globalHitEffectCount) parts.push(`通用命中 ${summary.globalHitEffectCount}`);
-  if (summary.armorEffectCount) parts.push(`防具 ${summary.armorEffectCount}`);
-  if (summary.unclassifiedEffectCount) parts.push(`待确认 ${summary.unclassifiedEffectCount}`);
-  return `特效：${parts.join("、") || `待确认 ${summary.effectFileCount}`}`;
+  if (summary.localEpvCount) parts.push("专属（当前武器）");
+  if (summary.globalEpvCount) parts.push("通用（同类武器）");
+
+  const sharedEffects: string[] = [];
+  if (summary.criticalEffectCount) sharedEffects.push("会心");
+  if (summary.sharedHitEffectCount) sharedEffects.push("命中");
+  if (summary.guardEffectCount) sharedEffects.push("格挡");
+  if (summary.bounceEffectCount) sharedEffects.push("弹刀");
+  if (sharedEffects.length) parts.push(`通用（${sharedEffects.join("、")}）`);
+
+  return parts.length ? `特效：${parts.join(" · ")}` : null;
 }
 
 function isEditing(mod: InstalledModSummary, field: EditableField) {
@@ -1276,7 +1279,9 @@ watch(
                 </span>
               </template>
               <span v-else>未识别到游戏内替换目标</span>
-              <small class="effect-recognition-summary">{{ effectRecognitionSummary(mod) }}</small>
+              <small v-if="effectRecognitionSummary(mod)" class="effect-recognition-summary">
+                {{ effectRecognitionSummary(mod) }}
+              </small>
             </td>
 
             <td class="mod-note">
@@ -1366,9 +1371,6 @@ watch(
                   <p class="detail-path">{{ mod.contentPath }}</p>
                   <button type="button" class="detail-command" @click="$emit('analyze', mod)">
                     分析文件作用
-                  </button>
-                  <button type="button" class="detail-command" :disabled="isRowActionDisabled()" @click="$emit('manageEffect', mod)">
-                    管理独立特效
                   </button>
                 </section>
                 <section>

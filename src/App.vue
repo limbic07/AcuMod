@@ -39,7 +39,6 @@ import {
 } from "./domain/gameText";
 import {
   applyModRemap,
-  applyModEffectRemap,
   applyConflictOrder,
   batchUpdateMods,
   createModBranchGroup,
@@ -49,7 +48,6 @@ import {
   enableMod,
   getModLibraryStatus,
   getModRemapDetails,
-  getModEffectRemapDetails,
   getModWorkspaceSnapshot,
   refreshModWorkspaceSnapshot,
   installModFromArchive,
@@ -63,7 +61,6 @@ import {
   previewEnableMod,
   previewModImport,
   previewModRemap,
-  previewModEffectRemap,
   previewRestoreAllMods,
   previewUninstallMod,
   renameModCategory,
@@ -92,8 +89,6 @@ import {
   type ModStateSyncResult,
   type ModMetadataPatch,
   type ModRemapDetails,
-  type ModEffectRemapDetails,
-  type EffectRemapGroup,
   type ModelRemapGroup,
   type ModelReplacement,
   type ModCategory,
@@ -118,9 +113,24 @@ interface ConfirmationRequest {
 
 type DuplicateImportKind = "folder" | "archive";
 
+type BatchArchiveImportStatus =
+  | "pending"
+  | "importing"
+  | "needsRename"
+  | "needsCandidate"
+  | "imported"
+  | "failed"
+  | "skipped";
+
 interface DuplicateImportRequest {
   kind: DuplicateImportKind;
   existingName: string;
+}
+
+interface BatchArchiveImportItem {
+  path: string;
+  status: BatchArchiveImportStatus;
+  message: string;
 }
 
 const appInfo = ref<AppInfo | null>(null);
@@ -137,7 +147,6 @@ const conflictReport = ref<ModConflictReport | null>(null);
 const modCategories = ref<ModCategory[]>([]);
 const modBranchGroups = ref<ModBranchGroup[]>([]);
 const remapDetails = ref<ModRemapDetails | null>(null);
-const effectRemapDetails = ref<ModEffectRemapDetails | null>(null);
 const analysisDialogMod = ref<InstalledModSummary | null>(null);
 const modAnalysisReport = ref<ModAnalysisReport | null>(null);
 const modAnalysisError = ref("");
@@ -150,10 +159,6 @@ const manualSlingerTargetId = ref("");
 const remapSaveWarnings = ref<string[]>([]);
 const remapError = ref("");
 const isApplyingRemap = ref(false);
-const selectedEffectRemapGroupKey = ref("");
-const selectedEffectRemapTargetId = ref("");
-const effectRemapError = ref("");
-const isApplyingEffectRemap = ref(false);
 const manualPath = ref("");
 const importPath = ref("");
 const archivePath = ref("");
@@ -207,7 +212,12 @@ const isAgentPanelOpen = ref(false);
 const selectedConflictGroupId = ref("");
 const isDragActive = ref(false);
 const isHandlingDrop = ref(false);
-const pendingDropPath = ref("");
+const pendingDropPaths = ref<string[]>([]);
+const selectedPendingDropPaths = ref<string[]>([]);
+const batchArchiveImportItems = ref<BatchArchiveImportItem[]>([]);
+const activeBatchArchiveImportIndex = ref<number | null>(null);
+const isBatchArchiveImporting = ref(false);
+const batchArchiveImportSummary = ref("");
 const dragError = ref("");
 const conflictActionError = ref("");
 const isCategoryAction = ref(false);
@@ -1477,6 +1487,11 @@ function selectedDialogPath(value: string | string[] | null): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function selectedDialogPaths(value: string | string[] | null): string[] {
+  if (typeof value === "string") return [value];
+  return value ?? [];
+}
+
 async function chooseGameDirectory() {
   const selected = selectedDialogPath(
     await open({ title: "选择 Monster Hunter World 游戏目录", directory: true, multiple: false }),
@@ -1496,17 +1511,16 @@ async function chooseModFolder() {
 }
 
 async function chooseModArchive() {
-  const selected = selectedDialogPath(
+  const selected = selectedDialogPaths(
     await open({
       title: "选择 MOD 压缩包",
       directory: false,
-      multiple: false,
+      multiple: true,
       filters: [{ name: "MOD 压缩包", extensions: ["zip", "7z", "rar"] }],
     }),
   );
-  if (selected) {
-    archivePath.value = selected;
-  }
+  if (selected.length === 1) archivePath.value = selected[0];
+  if (selected.length > 1) openBatchArchiveSelection(selected);
 }
 
 async function chooseLegacyBoxDirectory() {
@@ -1522,6 +1536,181 @@ function importSourceDisplayName(path: string) {
   const pathParts = path.split(/[\\/]/).filter(Boolean);
   const fileName = pathParts[pathParts.length - 1] ?? "MOD 分支组";
   return fileName.replace(/\.(zip|7z|rar)$/i, "") || "MOD 分支组";
+}
+
+function isSupportedModArchive(path: string) {
+  return /\.(zip|7z|rar)$/i.test(path.trim());
+}
+
+function uniqueImportPaths(paths: string[]) {
+  const seen = new Set<string>();
+  return paths.filter((path) => {
+    const normalized = path.trim();
+    const key = normalized.toLocaleLowerCase();
+    if (!normalized || seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+function batchArchiveStatusLabel(status: BatchArchiveImportStatus) {
+  const labels: Record<BatchArchiveImportStatus, string> = {
+    pending: "等待导入",
+    importing: "正在导入",
+    needsRename: "等待重命名",
+    needsCandidate: "等待选择分支",
+    imported: "已导入",
+    failed: "导入失败",
+    skipped: "已跳过",
+  };
+  return labels[status];
+}
+
+function batchArchiveSummary(items: BatchArchiveImportItem[]) {
+  const imported = items.filter((item) => item.status === "imported").length;
+  const failed = items.filter((item) => item.status === "failed").length;
+  const skipped = items.filter((item) => item.status === "skipped").length;
+  return `批量导入完成：成功 ${imported} 个${failed ? `，失败 ${failed} 个` : ""}${skipped ? `，跳过 ${skipped} 个` : ""}。`;
+}
+
+function openBatchArchiveSelection(paths: string[]) {
+  const uniquePaths = uniqueImportPaths(paths);
+  if (!uniquePaths.length) {
+    return;
+  }
+  pendingDropPaths.value = uniquePaths;
+  selectedPendingDropPaths.value = [...uniquePaths];
+  dragError.value = "";
+}
+
+function clearPendingDropSelection() {
+  pendingDropPaths.value = [];
+  selectedPendingDropPaths.value = [];
+}
+
+function activeBatchArchiveItem() {
+  const index = activeBatchArchiveImportIndex.value;
+  return index === null ? null : batchArchiveImportItems.value[index] ?? null;
+}
+
+function clearCandidateImportState() {
+  importPreview.value = null;
+  candidateImportSourcePath.value = "";
+  candidateOriginalSourcePath.value = null;
+  selectedCandidateRootPaths.value = [];
+  candidateBranchNames.value = {};
+  candidateGroupName.value = "";
+}
+
+async function finishBatchArchiveImport() {
+  const items = batchArchiveImportItems.value;
+  activeBatchArchiveImportIndex.value = null;
+  isBatchArchiveImporting.value = false;
+  batchArchiveImportSummary.value = batchArchiveSummary(items);
+  await loadModLibraryStatus();
+  await loadModViewsFromSnapshot();
+}
+
+async function importBatchArchive(index: number, preferredName: string | null = null) {
+  const item = batchArchiveImportItems.value[index];
+  if (!item) {
+    return false;
+  }
+
+  activeBatchArchiveImportIndex.value = index;
+  item.status = "importing";
+  item.message = "正在解包并识别…";
+  archivePath.value = item.path;
+  isInstallingArchive.value = true;
+
+  try {
+    const outcome = await installModFromArchive(item.path, false, preferredName);
+    installResult.value = outcome.installResult;
+    archiveError.value = "";
+
+    if (outcome.installResult?.alreadyInstalled && !preferredName) {
+      item.status = "needsRename";
+      item.message = `与“${outcome.installResult.name}”同名，等待确认新名称。`;
+      requestDuplicateName("archive", outcome.installResult);
+      return true;
+    }
+
+    if (outcome.status === "ambiguous" && outcome.preview?.candidates.length) {
+      item.status = "needsCandidate";
+      item.message = "包含多个可导入分支，等待选择。";
+      importPreview.value = outcome.preview;
+      candidateImportSourcePath.value = outcome.sourcePath;
+      candidateOriginalSourcePath.value = outcome.originalArchivePath;
+      prepareCandidateSelection(outcome.preview, outcome.originalArchivePath);
+      await revealCandidateSelection(outcome.preview);
+      return true;
+    }
+
+    if (preferredName) {
+      closeDuplicateImportDialog(true);
+    }
+    item.status = "imported";
+    item.message = outcome.installResult?.message || outcome.message || "已导入。";
+    return false;
+  } catch (error) {
+    item.status = "failed";
+    item.message = userFacingError(error);
+    return false;
+  } finally {
+    isInstallingArchive.value = false;
+  }
+}
+
+async function continueBatchArchiveImport() {
+  while (isBatchArchiveImporting.value) {
+    const nextIndex = batchArchiveImportItems.value.findIndex((item) => item.status === "pending");
+    if (nextIndex < 0) {
+      await finishBatchArchiveImport();
+      return;
+    }
+
+    const isPaused = await importBatchArchive(nextIndex);
+    if (isPaused) {
+      return;
+    }
+  }
+}
+
+function beginBatchArchiveImport() {
+  const selectedPaths = uniqueImportPaths(selectedPendingDropPaths.value);
+  clearPendingDropSelection();
+  if (!selectedPaths.length) {
+    dragError.value = "请至少勾选一个压缩包。";
+    return;
+  }
+
+  batchArchiveImportItems.value = selectedPaths.map((path) => ({
+    path,
+    status: "pending",
+    message: "等待导入。",
+  }));
+  batchArchiveImportSummary.value = "";
+  activeBatchArchiveImportIndex.value = null;
+  // 新队列不能沿用上一次压缩包留下的候选根，否则用户可能对错误来源执行分支导入。
+  clearCandidateImportState();
+  archiveError.value = "";
+  isBatchArchiveImporting.value = true;
+  activeView.value = "import";
+  void continueBatchArchiveImport();
+}
+
+function skipActiveBatchArchiveCandidate() {
+  const item = activeBatchArchiveItem();
+  if (!item || item.status !== "needsCandidate") {
+    return;
+  }
+  item.status = "skipped";
+  item.message = "已跳过：未选择压缩包内的导入分支。";
+  clearCandidateImportState();
+  activeBatchArchiveImportIndex.value = null;
+  void continueBatchArchiveImport();
 }
 
 function prepareCandidateSelection(preview: ModImportPreview | null, originalSourcePath: string | null) {
@@ -1597,6 +1786,19 @@ function requestDuplicateName(kind: DuplicateImportKind, existing: ModInstallRes
 
 function closeDuplicateImportDialog(force = false) {
   if ((isInstallingMod.value || isInstallingArchive.value) && !force) return;
+  if (!force && duplicateImportRequest.value?.kind === "archive") {
+    const item = activeBatchArchiveItem();
+    if (item?.status === "needsRename") {
+      item.status = "skipped";
+      item.message = "已跳过：同名 MOD 未确认新名称。";
+      activeBatchArchiveImportIndex.value = null;
+      duplicateImportRequest.value = null;
+      duplicateImportName.value = "";
+      duplicateImportError.value = "";
+      void continueBatchArchiveImport();
+      return;
+    }
+  }
   duplicateImportRequest.value = null;
   duplicateImportName.value = "";
   duplicateImportError.value = "";
@@ -1618,6 +1820,15 @@ async function confirmDuplicateImport() {
   if (request.kind === "folder") {
     await installPreviewedMod(name);
   } else {
+    const batchIndex = activeBatchArchiveImportIndex.value;
+    if (batchIndex !== null && activeBatchArchiveItem()?.status === "needsRename") {
+      const isPaused = await importBatchArchive(batchIndex, name);
+      if (!isPaused) {
+        activeBatchArchiveImportIndex.value = null;
+        void continueBatchArchiveImport();
+      }
+      return;
+    }
     await installArchive(name);
   }
 }
@@ -1722,6 +1933,8 @@ async function installSelectedCandidate() {
   }
 
   isInstallingMod.value = true;
+  const batchIndex = activeBatchArchiveImportIndex.value;
+  let completedBatchCandidate = false;
 
   try {
     const result = await installModBranches(
@@ -1740,18 +1953,26 @@ async function installSelectedCandidate() {
     installResult.value = result.installResults[result.installResults.length - 1] ?? null;
     importError.value = "";
     archiveError.value = "";
-    importPreview.value = null;
-    candidateImportSourcePath.value = "";
-    candidateOriginalSourcePath.value = null;
-    selectedCandidateRootPaths.value = [];
-    candidateBranchNames.value = {};
-    candidateGroupName.value = "";
+    clearCandidateImportState();
+    if (batchIndex !== null) {
+      const item = batchArchiveImportItems.value[batchIndex];
+      if (item?.status === "needsCandidate") {
+        item.status = "imported";
+        item.message = `已导入 ${result.installResults.length} 个所选分支。`;
+        activeBatchArchiveImportIndex.value = null;
+        completedBatchCandidate = true;
+      }
+    }
     await loadModViewsFromSnapshot();
     await loadModLibraryStatus();
   } catch (error) {
     importError.value = userFacingError(error);
   } finally {
     isInstallingMod.value = false;
+  }
+
+  if (completedBatchCandidate && isBatchArchiveImporting.value) {
+    void continueBatchArchiveImport();
   }
 }
 
@@ -1926,40 +2147,45 @@ function handleDroppedPaths(paths: string[]) {
   isDragActive.value = false;
   dragError.value = "";
 
-  if (paths.length !== 1) {
-    dragError.value = "一次只能拖入一个 MOD 文件夹或压缩包。";
+  const uniquePaths = uniqueImportPaths(paths);
+  if (!uniquePaths.length) return;
+  if (uniquePaths.length > 1 && uniquePaths.some((path) => !isSupportedModArchive(path))) {
+    dragError.value = "批量拖入仅支持 .zip、.7z、.rar 压缩包；文件夹请单独拖入。";
     return;
   }
-
-  pendingDropPath.value = paths[0];
+  openBatchArchiveSelection(uniquePaths);
 }
 
 function cancelDroppedImport() {
-  pendingDropPath.value = "";
+  clearPendingDropSelection();
 }
 
 async function confirmDroppedImport() {
-  const droppedPath = pendingDropPath.value;
-  pendingDropPath.value = "";
-
-  if (!droppedPath) {
+  const selectedPaths = uniqueImportPaths(selectedPendingDropPaths.value);
+  if (!selectedPaths.length) {
+    dragError.value = "请至少勾选一个文件或文件夹。";
     return;
   }
 
-  const extension = droppedPath.split(".").pop()?.toLowerCase();
+  if (selectedPaths.length > 1 || isSupportedModArchive(selectedPaths[0])) {
+    if (selectedPaths.some((path) => !isSupportedModArchive(path))) {
+      dragError.value = "批量导入仅支持 .zip、.7z、.rar 压缩包。";
+      return;
+    }
+    beginBatchArchiveImport();
+    return;
+  }
+
+  const droppedPath = selectedPaths[0];
+  clearPendingDropSelection();
+
   isHandlingDrop.value = true;
 
   try {
-    if (extension === "zip" || extension === "7z" || extension === "rar") {
-      archivePath.value = droppedPath;
-      await installArchive();
-    } else {
-      importPath.value = droppedPath;
-      await previewImportPath(false);
-
-      if (importPreview.value?.status === "ready") {
-        await installPreviewedMod();
-      }
+    importPath.value = droppedPath;
+    await previewImportPath(false);
+    if (importPreview.value?.status === "ready") {
+      await installPreviewedMod();
     }
   } catch (error) {
     dragError.value = userFacingError(error);
@@ -2231,63 +2457,6 @@ async function openModAnalysis(mod: InstalledModSummary) {
     if (requestToken === modAnalysisRequestToken) {
       isAnalyzingMod.value = false;
     }
-  }
-}
-
-const selectedEffectRemapGroup = computed<EffectRemapGroup | null>(() =>
-  effectRemapDetails.value?.groups.find((group) => group.groupKey === selectedEffectRemapGroupKey.value) ?? null,
-);
-
-function selectEffectRemapGroup(groupKey: string) {
-  selectedEffectRemapGroupKey.value = groupKey;
-  const group = effectRemapDetails.value?.groups.find((candidate) => candidate.groupKey === groupKey);
-  selectedEffectRemapTargetId.value = group?.selectedTargetId ?? "";
-  effectRemapError.value = "";
-}
-
-async function openEffectRemapManager(mod: InstalledModSummary) {
-  effectRemapDetails.value = null;
-  effectRemapError.value = "";
-  try {
-    effectRemapDetails.value = await getModEffectRemapDetails(mod.id);
-    const firstGroup = effectRemapDetails.value.groups[0];
-    if (firstGroup) selectEffectRemapGroup(firstGroup.groupKey);
-  } catch (error) {
-    effectRemapError.value = userFacingError(error);
-    modLibraryError.value = effectRemapError.value;
-  }
-}
-
-function closeEffectRemapManager(force = false) {
-  if (isApplyingEffectRemap.value && !force) return;
-  effectRemapDetails.value = null;
-  selectedEffectRemapGroupKey.value = "";
-  selectedEffectRemapTargetId.value = "";
-  effectRemapError.value = "";
-}
-
-async function applySelectedEffectRemap() {
-  const details = effectRemapDetails.value;
-  const group = selectedEffectRemapGroup.value;
-  if (!details || !group) return;
-  isApplyingEffectRemap.value = true;
-  effectRemapError.value = "";
-  try {
-    const plan = await previewModEffectRemap(details.modId, group.groupKey, selectedEffectRemapTargetId.value || null);
-    const shouldSave = await requestConfirmation({
-      title: "确认保存特效替换",
-      message: "将只改变 AcuMOD 部署副本的本地特效槽路径，不改写原始 MOD 文件。",
-      details: [...plan.warnings, `将改变 ${plan.changedFileCount} 个部署文件路径。`],
-      confirmLabel: "保存特效替换",
-    });
-    if (!shouldSave) return;
-    await applyModEffectRemap(details.modId, group.groupKey, plan.targetId);
-    await loadModViewsFromSnapshot();
-    closeEffectRemapManager(true);
-  } catch (error) {
-    effectRemapError.value = userFacingError(error);
-  } finally {
-    isApplyingEffectRemap.value = false;
   }
 }
 
@@ -2731,13 +2900,38 @@ onBeforeUnmount(() => {
             autocomplete="off"
             placeholder="D:\下载\太刀外观 MOD.zip"
           />
-          <button type="submit" :disabled="isInstallingArchive || !archivePath">
+          <button type="submit" :disabled="isInstallingArchive || isBatchArchiveImporting || !archivePath">
             {{ isInstallingArchive ? "解包导入中" : "导入压缩包" }}
           </button>
-          <button type="button" :disabled="isInstallingArchive" @click="chooseModArchive">选择压缩包</button>
+          <button type="button" :disabled="isInstallingArchive || isBatchArchiveImporting" @click="chooseModArchive">
+            选择压缩包
+          </button>
         </div>
-        <p class="hint">支持 .zip / .7z / .rar；通过 Acumod 内置解包组件处理。</p>
+        <p class="hint">支持 .zip / .7z / .rar；可多选或批量拖入，压缩包会按顺序导入。</p>
       </form>
+
+      <section v-if="batchArchiveImportItems.length" class="batch-archive-import">
+        <div class="section-title-row">
+          <div>
+            <h3>批量导入</h3>
+            <p class="hint">
+              {{
+                batchArchiveImportSummary ||
+                (isBatchArchiveImporting ? "正在按顺序导入；遇到同名或多分支压缩包会暂停等待处理。" : "最近一次批量导入结果")
+              }}
+            </p>
+          </div>
+        </div>
+        <ul class="batch-archive-import-list">
+          <li v-for="item in batchArchiveImportItems" :key="item.path">
+            <span class="batch-archive-name">{{ importSourceDisplayName(item.path) }}</span>
+            <span class="batch-archive-status" :class="`status-${item.status}`">
+              {{ batchArchiveStatusLabel(item.status) }}
+            </span>
+            <small>{{ item.message }}</small>
+          </li>
+        </ul>
+      </section>
 
       <section class="legacy-box-import">
         <div class="section-title-row">
@@ -3074,14 +3268,25 @@ onBeforeUnmount(() => {
       >
         <div class="section-title-row">
           <h3>选择 MOD 分支</h3>
-          <button
-            type="button"
-            class="secondary-button"
-            :disabled="isInstallingMod || !selectedCandidateRootPaths.length"
-            @click="installSelectedCandidate"
-          >
-            {{ isInstallingMod ? "导入中" : `导入所选 ${selectedCandidateRootPaths.length} 个分支` }}
-          </button>
+          <div class="section-actions">
+            <button
+              v-if="activeBatchArchiveItem()?.status === 'needsCandidate'"
+              type="button"
+              class="secondary-button"
+              :disabled="isInstallingMod"
+              @click="skipActiveBatchArchiveCandidate"
+            >
+              跳过此压缩包
+            </button>
+            <button
+              type="button"
+              class="secondary-button"
+              :disabled="isInstallingMod || !selectedCandidateRootPaths.length"
+              @click="installSelectedCandidate"
+            >
+              {{ isInstallingMod ? "导入中" : `导入所选 ${selectedCandidateRootPaths.length} 个分支` }}
+            </button>
+          </div>
         </div>
         <div class="candidate-import-options">
           <div class="candidate-mode-control" role="radiogroup" aria-label="分支导入方式">
@@ -3259,7 +3464,6 @@ onBeforeUnmount(() => {
           @rename-branch-group="renameBranchGroup"
            @ungroup-mods="ungroupInstalledMods"
            @manage-remap="openRemapManager"
-           @manage-effect="openEffectRemapManager"
            @analyze="openModAnalysis"
            @reorder="reorderModLibraryItem"
           @uninstall="uninstallInstalledMod"
@@ -3511,35 +3715,6 @@ onBeforeUnmount(() => {
     </section>
   </div>
 
-  <div v-if="effectRemapDetails" class="dialog-backdrop" role="presentation">
-    <section class="confirm-dialog remap-dialog" role="dialog" aria-modal="true" aria-labelledby="effect-remap-dialog-title">
-      <div class="remap-dialog-heading">
-        <div>
-          <h2 id="effect-remap-dialog-title">管理独立武器特效</h2>
-          <p>{{ effectRemapDetails.name }}</p>
-        </div>
-        <button type="button" class="dialog-close-button" :disabled="isApplyingEffectRemap" aria-label="关闭" @click="closeEffectRemapManager()"><span aria-hidden="true">&times;</span></button>
-      </div>
-      <p class="hint">{{ effectRemapDetails.message }}</p>
-      <ul v-if="effectRemapDetails.warnings.length" class="compact-list remap-warnings">
-        <li v-for="warning in effectRemapDetails.warnings" :key="warning"><span>{{ warning }}</span></li>
-      </ul>
-      <template v-if="selectedEffectRemapGroup">
-        <div v-if="effectRemapDetails.groups.length > 1" class="remap-group-tabs">
-          <button v-for="group in effectRemapDetails.groups" :key="group.groupKey" type="button" :class="{ active: group.groupKey === selectedEffectRemapGroupKey }" :disabled="isApplyingEffectRemap || effectRemapDetails.enabled" @click="selectEffectRemapGroup(group.groupKey)">{{ group.sourceLabel }}</button>
-        </div>
-        <div class="remap-fields simplified-remap-fields">
-          <label><span>来源特效</span><input :value="selectedEffectRemapGroup.sourceLabel" disabled /></label>
-          <label><span>替换到</span><select v-model="selectedEffectRemapTargetId" :disabled="isApplyingEffectRemap || effectRemapDetails.enabled"><option value="">恢复默认槽位</option><option v-for="target in selectedEffectRemapGroup.targets" :key="target.targetId" :value="target.targetId">{{ target.targetLabel }}</option></select></label>
-        </div>
-        <p class="hint">{{ selectedEffectRemapGroup.note }} 依据：<a :href="selectedEffectRemapGroup.evidenceUrl" target="_blank" rel="noreferrer">兼容性来源</a></p>
-        <p v-if="effectRemapError" class="error">{{ effectRemapError }}</p>
-        <div class="section-actions"><button type="button" class="secondary-button" :disabled="isApplyingEffectRemap" @click="closeEffectRemapManager()">取消</button><button type="button" :disabled="isApplyingEffectRemap || effectRemapDetails.enabled" @click="applySelectedEffectRemap">{{ isApplyingEffectRemap ? "保存中" : "保存修改" }}</button></div>
-      </template>
-      <p v-else class="hint">未检测到可安全改绑的独立武器特效。请使用“分析文件作用”查看全局、会心或未知特效的作用范围。</p>
-    </section>
-  </div>
-
   <div v-if="duplicateImportRequest" class="dialog-backdrop" role="presentation">
     <section class="confirm-dialog action-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="duplicate-import-title">
       <div class="remap-dialog-heading">
@@ -3628,22 +3803,30 @@ onBeforeUnmount(() => {
   <div v-if="isDragActive" class="drag-overlay">
     <div>
       <strong>{{ isHandlingDrop ? "正在处理导入" : "释放以导入 MOD" }}</strong>
-      <span>支持 MOD 文件夹和 .zip / .7z / .rar 压缩包</span>
+      <span>支持单个 MOD 文件夹，或多个 .zip / .7z / .rar 压缩包</span>
     </div>
   </div>
-  <div v-if="pendingDropPath" class="dialog-backdrop" role="presentation">
+  <div v-if="pendingDropPaths.length" class="dialog-backdrop" role="presentation">
     <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="drop-confirm-title">
       <div class="remap-dialog-heading">
-        <h2 id="drop-confirm-title">确认导入 MOD</h2>
+        <h2 id="drop-confirm-title">确认导入 {{ pendingDropPaths.length > 1 ? "压缩包" : "MOD" }}</h2>
         <button type="button" class="dialog-close-button" aria-label="关闭" @click="cancelDroppedImport">
           <span aria-hidden="true">&times;</span>
         </button>
       </div>
-      <p>是否导入以下文件夹或压缩包？</p>
-      <strong>{{ pendingDropPath }}</strong>
+      <p v-if="pendingDropPaths.length === 1">是否导入以下文件夹或压缩包？</p>
+      <p v-else>已选择 {{ pendingDropPaths.length }} 个压缩包。可取消勾选不需要导入的项目，随后将按顺序处理。</p>
+      <div class="pending-import-list">
+        <label v-for="path in pendingDropPaths" :key="path">
+          <input v-model="selectedPendingDropPaths" type="checkbox" :value="path" />
+          <span>{{ path }}</span>
+        </label>
+      </div>
       <div class="section-actions">
         <button type="button" class="secondary-button" @click="cancelDroppedImport">取消</button>
-        <button type="button" @click="confirmDroppedImport">确认导入</button>
+        <button type="button" :disabled="!selectedPendingDropPaths.length" @click="confirmDroppedImport">
+          {{ pendingDropPaths.length > 1 ? `导入所选 ${selectedPendingDropPaths.length} 个` : "确认导入" }}
+        </button>
       </div>
     </section>
   </div>
@@ -5214,6 +5397,115 @@ button.danger:hover:not(:disabled) {
   flex-basis: 30px;
   color: var(--ui-muted);
   font-size: 1rem;
+}
+
+.batch-archive-import {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid #ded9cf;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.batch-archive-import h3 {
+  color: #292721;
+}
+
+.batch-archive-import .hint {
+  color: #70695f;
+}
+
+.batch-archive-import-list,
+.pending-import-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batch-archive-import-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid #e3ded5;
+  border-radius: 6px;
+  background: #fbfaf7;
+}
+
+.batch-archive-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #34302a;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-archive-import-list small {
+  grid-column: 1 / -1;
+  color: #746c62;
+  overflow-wrap: anywhere;
+}
+
+.batch-archive-status {
+  padding: 2px 7px;
+  border: 1px solid #d5cec3;
+  border-radius: 999px;
+  color: #625b52;
+  background: #f5f2ec;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.batch-archive-status.status-imported {
+  border-color: #b8d8c9;
+  color: #227354;
+  background: #edf7f0;
+}
+
+.batch-archive-status.status-failed {
+  border-color: #e8c0b8;
+  color: #aa4639;
+  background: #fdf0ed;
+}
+
+.batch-archive-status.status-needsRename,
+.batch-archive-status.status-needsCandidate {
+  border-color: #ead5aa;
+  color: #8d621e;
+  background: #fff8e8;
+}
+
+.pending-import-list {
+  max-height: min(300px, 40vh);
+  overflow: auto;
+  padding: 2px;
+}
+
+.pending-import-list label {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 8px 9px;
+  border: 1px solid #e1dcd3;
+  border-radius: 6px;
+  color: #413c35;
+  background: #fbfaf7;
+}
+
+.pending-import-list input {
+  width: auto;
+  min-height: auto;
+  margin: 3px 0 0;
+}
+
+.pending-import-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .remap-group-tabs button.active {

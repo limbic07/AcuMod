@@ -67,8 +67,8 @@
     {
       "id": "modding-epv",
       "domain": "mod-vfx",
-      "title": "EPV 与装备特效触发",
-      "body": "EPV 系列资源控制游戏对象在特定动作或状态下触发 EFX。装备目录中的 EPV3 是效果提供或触发参数，不是特效模型本身；它与 vfx 下的 EFX 及配套资源共同工作。EVWP 可决定武器使用的全局 EPV。改绑装备时移动了 EPV3，只能确认触发文件随目标部署，实际特效仍需验证其引用链。",
+      "title": "EPV 与武器特效触发",
+      "body": "EPV 系列资源控制游戏对象在特定动作或状态下触发 EFX。武器本地 EPV 位于具体武器槽位旁；武器类别全局 EPV 位于类别根目录。两者都是触发或参数资源，不是特效模型本身，且必须结合 EFX 与调用关系才能确定具体招式。Acumod 仅按稳定武器路径识别，不解析内部字段，也不提供独立特效改绑。",
       "gameVersion": "15.23",
       "confidence": 0.95,
       "sourceId": "mhw-modding-atlas"
@@ -76,8 +76,8 @@
     {
       "id": "modding-efx-scope",
       "domain": "mod-vfx",
-      "title": "MHW 特效的作用范围与替换边界",
-      "body": "特效文件必须按路径区分作用范围。vfx/efx/cm/cm_all 下的命中、会心和格挡 EFX 属于共享调用资源；例如 cm_critical_000 是会心命中特效，不能当作单把武器的独立特效迁移。vfx/efx/wp_TU 下的武器本地 EFX 可能绑定特定武器槽，但仅凭目录名仍不能证明可转移性。AcuMOD 只允许版本化索引明确标记兼容目标的独立武器特效进入替换计划；全局与未知资源只能识别、说明、启停和处理冲突。",
+      "title": "MHW 武器特效的作用范围",
+      "body": "武器特效必须按路径区分作用范围。vfx/efx/cm/cm_all 下的命中、会心、格挡和弹刀 EFX 属于共享调用资源；例如 cm_critical_000 是会心命中特效，不能当作单把武器的专属效果。vfx/efx/wp 与 vfx/efx/wp_TU 下的 EFX 属于武器资源根；具体招式仍需结合 EPV 调用关系确认。Acumod 只提供这些武器路径的识别和说明，不提供独立特效改绑，也不把防具或其它 VFX 误报为武器特效。",
       "gameVersion": "15.23",
       "confidence": 0.98,
       "sourceId": "mhw-modding-atlas"
@@ -86,7 +86,7 @@
       "id": "modding-weapon-epv-scope",
       "domain": "mod-vfx",
       "title": "武器本地 EPV、全局 EPV 与 EVWP",
-      "body": "武器本地 EPV 通常位于具体武器资源旁，主要服务该武器槽的拔刀或特殊状态；全局 EPV 位于武器类别的 epv 目录，并可能影响该类别多数武器。EVWP 负责把武器映射到全局 EPV。EPV 的记录选择 EFX 与触发条件，EFX 是否接受颜色、尺寸等参数取决于其自身定义。任何包含全局 EPV 或 EVWP 的 MOD 都必须显示高风险提示，不能用“替换到另一把武器”的普通路径改名处理。",
+      "body": "武器本地 EPV 通常位于具体武器资源旁，主要服务该槽位的拔刀或特殊状态；全局 EPV 位于武器类别的 epv 目录，并可能影响该类别多数武器。EVWP 负责把武器映射到全局 EPV。EPV 的记录选择 EFX 与触发条件，EFX 是否接受颜色、尺寸等参数取决于其自身定义。Acumod 会将这些层级作为识别信息展示；不再为特效另行改绑或改写路径。",
       "gameVersion": "15.23",
       "confidence": 0.98,
       "sourceId": "mhw-modding-atlas"

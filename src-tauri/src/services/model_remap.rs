@@ -437,7 +437,7 @@ pub fn build_effective_remap_files(
 ///
 /// 普通防具只需要从来源槽位移动到目标槽位。DAT 型 MOD 既可能让来源槽位
 /// 加载另一组三位模型编号，也可能把多个来源槽位别名到 MOD 自己的目录编号；
-/// 此处仅在表记录和实际核心文件同时吻合时，把该编号标准化为目标编号，并排除
+/// 此处仅在表记录和实际核心文件同时吻合时，才标准化真正的别名资源，并排除
 /// 全局 DAT，避免原来源槽位继续被影响。
 pub fn build_effective_remap_files_with_armor_dat(
     deploy_relative_paths: &[String],
@@ -785,6 +785,15 @@ fn apply_armor_dat_normalization_rule(
     let Some(source_model_id) = rule.part_model_ids.get(part) else {
         return effective_path.to_string();
     };
+    let Some(source_set_id) = armor_set_base_id(&rule.source_model_id) else {
+        return effective_path.to_string();
+    };
+    // 目录本身就是来源套装号时，普通路径改绑已经将四位目标变体正确写入文件名。
+    // DAT 在此只证明其它槽位也引用该目录；若再次按三位编号标准化，会把
+    // f_body066_0010 错改回 f_body066_0000，使游戏回退到原版模型。
+    if source_model_id.eq_ignore_ascii_case(&source_set_id) {
+        return effective_path.to_string();
+    }
     let Some(target_set_id) = armor_set_base_id(&rule.target_model_id) else {
         return effective_path.to_string();
     };
@@ -2337,7 +2346,7 @@ mod tests {
     }
 
     #[test]
-    fn dat_alias_remap_excludes_dat_and_normalizes_same_number_resource_root() {
+    fn dat_alias_remap_keeps_direct_resource_target_variant_and_excludes_dat() {
         let replacements = vec![dat_alias_armor_replacement()];
         let files = [
             "nativePC/pl/f_equip/pl106_0000/head/mod/f_head106_0000.mod3",
@@ -2380,7 +2389,7 @@ mod tests {
         for (file, part) in effective.iter().zip(["head", "body", "arm", "wst", "leg"]) {
             assert_eq!(
                 file.deploy_relative_path,
-                format!("nativePC/pl/f_equip/pl066_0010/{part}/mod/f_{part}066_0000.mod3")
+                format!("nativePC/pl/f_equip/pl066_0010/{part}/mod/f_{part}066_0010.mod3")
             );
         }
         assert!(effective[5].automatic_exclusion_reason.is_some());

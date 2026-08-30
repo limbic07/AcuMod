@@ -51,41 +51,45 @@ pub struct ModAnalysisReport {
     pub message: String,
 }
 
-/// MOD 库刷新用的轻量特效汇总：只依据部署相对路径，不读取文件内容或写入清单。
+/// MOD 库刷新用的轻量武器特效汇总：只依据部署相对路径，不读取文件内容或写入清单。
+///
+/// 这里刻意不把防具、怪物或泛用 VFX 当作“武器特效”；只有路径能稳定证明其
+/// 武器作用范围时才计入。EFX/EPV/EVWP 的内部引用仍由“分析文件作用”保守说明。
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectRecognitionSummary {
-    pub effect_file_count: usize,
-    pub local_weapon_effect_count: usize,
-    pub global_weapon_effect_count: usize,
-    pub global_hit_effect_count: usize,
-    pub global_critical_effect_count: usize,
-    pub armor_effect_count: usize,
-    pub unclassified_effect_count: usize,
+    pub weapon_effect_file_count: usize,
+    pub local_effect_asset_count: usize,
+    pub local_epv_count: usize,
+    pub global_epv_count: usize,
+    pub evwp_count: usize,
+    pub shared_hit_effect_count: usize,
+    pub critical_effect_count: usize,
+    pub guard_effect_count: usize,
+    pub bounce_effect_count: usize,
 }
 
-/// 根据已导入 MOD 的部署路径重建特效汇总；用于库刷新时让识别结果立即可见。
+/// 根据已导入 MOD 的部署路径重建武器特效汇总；用于库刷新时让识别结果立即可见。
 pub fn summarize_effect_paths<'a>(
     paths: impl IntoIterator<Item = &'a str>,
 ) -> EffectRecognitionSummary {
     let mut summary = EffectRecognitionSummary::default();
     for path in paths {
         let extension = file_extension(path);
-        if !matches!(extension.as_str(), "efx" | "epv3" | "evwp") {
+        let Some(role) = classify_weapon_effect_role(path, &extension) else {
             continue;
-        }
-        summary.effect_file_count += 1;
-        match classify_effect_role(path, &extension).map(|rule| rule.role) {
-            Some("localWeaponEffect") | Some("localWeaponEffectBinding") => {
-                summary.local_weapon_effect_count += 1;
-            }
-            Some("globalWeaponEffectBinding") | Some("globalWeaponEffectMapping") => {
-                summary.global_weapon_effect_count += 1;
-            }
-            Some("globalHitEffect") => summary.global_hit_effect_count += 1,
-            Some("globalCriticalEffect") => summary.global_critical_effect_count += 1,
-            Some("armorEffectBinding") => summary.armor_effect_count += 1,
-            _ => summary.unclassified_effect_count += 1,
+        };
+        summary.weapon_effect_file_count += 1;
+        match role {
+            "weaponLocalEffectAsset" => summary.local_effect_asset_count += 1,
+            "weaponLocalEpv" => summary.local_epv_count += 1,
+            "weaponGlobalEpv" => summary.global_epv_count += 1,
+            "weaponEvwp" => summary.evwp_count += 1,
+            "sharedWeaponHitEffect" => summary.shared_hit_effect_count += 1,
+            "sharedWeaponCriticalEffect" => summary.critical_effect_count += 1,
+            "sharedWeaponGuardEffect" => summary.guard_effect_count += 1,
+            "sharedWeaponBounceEffect" => summary.bounce_effect_count += 1,
+            _ => unreachable!("武器特效分类器返回了未知角色：{role}"),
         }
     }
     summary
@@ -968,78 +972,106 @@ fn sharp_plugin_loader_assembly_location(
     })
 }
 
-/// 特效路径决定影响范围；不能仅按扩展名把全局 EPV 当作单武器资源。
+/// 武器特效只能按稳定资源根识别；不解析 EFX/EPV/EVWP 二进制，也不把其它 VFX 误报为武器资源。
 fn classify_effect_role(path: &str, extension: &str) -> Option<RoleRule> {
-    let normalized = normalize_path(path);
-    if normalized.contains("/vfx/efx/cm/cm_all/") {
-        if normalized.contains("cm_critical_") {
-            return Some(role(
-                "globalCriticalEffect",
-                "全局会心命中特效",
-                "该 EFX 位于通用命中目录，会影响使用此命中调用的会心效果；不是单把武器特效，禁止自动迁移。",
-                0.98,
-                Some("MHW 会心 EFX"),
-            ));
-        }
-        return Some(role(
-            "globalHitEffect",
-            "全局命中特效",
-            "该 EFX 位于通用命中目录，可能影响斩击、刺击、弹药、格挡或其它共享命中效果；禁止自动迁移。",
+    let role_name = classify_weapon_effect_role(path, extension)?;
+    Some(match role_name {
+        "weaponLocalEffectAsset" => role(
+            role_name,
+            "武器 EFX 资源",
+            "该 EFX 位于武器专用资源根，属于武器动作、蓄力、弹道或武器外观相关的效果资源；仅凭路径无法确定具体招式。",
             0.96,
+            Some("MHW 武器 EFX"),
+        ),
+        "weaponLocalEpv" => role(
+            role_name,
+            "武器本地 EPV 触发",
+            "该 EPV3 位于具体武器槽位旁，通常用于该槽位的收刀、拔刀或独特状态触发；它会随既有武器模型路径规则部署。",
+            0.94,
+            Some("MHW 本地 EPV"),
+        ),
+        "weaponGlobalEpv" => role(
+            role_name,
+            "武器类别全局 EPV",
+            "该 EPV3 位于武器类别根目录，可影响该类别的大量武器动作或状态；它不是单一武器模型的附属文件。",
+            0.98,
+            Some("MHW 全局 EPV"),
+        ),
+        "weaponEvwp" => role(
+            role_name,
+            "武器 EVWP 参数/全局特效映射",
+            "EVWP 可决定武器类别使用的全局 EPV，同时还包含收刀、挂件和副骨骼等参数；其存在不等于该 MOD 只修改特效。",
+            0.98,
+            Some("MHW EVWP"),
+        ),
+        "sharedWeaponHitEffect" => role(
+            role_name,
+            "共享命中特效",
+            "该 EFX 位于共享命中目录，可影响斩击、刺击、弹药等多种战斗命中表现，不属于单一武器槽。",
+            0.98,
             Some("MHW 通用命中 EFX"),
-        ));
-    }
-    if extension == "efx" && normalized.contains("/vfx/efx/wp_tu/") {
-        return Some(role(
-            "localWeaponEffect",
-            "武器独立特效资源",
-            "该 EFX 位于武器本地特效目录；只有索引明确验证目标槽兼容时才可替换，当前分析会保留为待确认资源。",
-            0.86,
-            Some("MHW 武器独立 EFX"),
-        ));
-    }
-    if extension == "epv3" && normalized.contains("/wp/") && normalized.contains("/epv/") {
-        let is_local = normalized.contains("/wp/")
-            && normalized
-                .split('/')
-                .collect::<Vec<_>>()
-                .windows(4)
-                .any(|parts| parts[0] == "wp" && parts[3] == "epv");
-        return Some(if is_local {
-            role(
-                "localWeaponEffectBinding",
-                "武器本地特效触发",
-                "该 EPV3 位于具体武器资源旁，通常控制该槽的拔刀或特殊状态效果；替换前仍需验证目标武器槽。",
-                0.88,
-                Some("MHW 本地 EPV"),
-            )
+        ),
+        "sharedWeaponCriticalEffect" => role(
+            role_name,
+            "共享会心特效",
+            "该 EFX 是共享会心命中特效，可被多个武器或攻击类型调用，不属于单一武器槽。",
+            0.99,
+            Some("MHW 会心 EFX"),
+        ),
+        "sharedWeaponGuardEffect" => role(
+            role_name,
+            "共享防御特效",
+            "该 EFX 是共享格挡/防御特效，可被具备防御行为的武器调用，不属于单一武器槽。",
+            0.99,
+            Some("MHW 防御 EFX"),
+        ),
+        "sharedWeaponBounceEffect" => role(
+            role_name,
+            "共享弹刀特效",
+            "该 EFX 是共享弹刀/硬直命中特效，可被多种近战攻击调用，不属于单一武器槽。",
+            0.99,
+            Some("MHW 弹刀 EFX"),
+        ),
+        _ => return None,
+    })
+}
+
+/// 返回可由路径直接证明的武器特效层级。`nativePC` 既可存在也可省略，以兼容导入前预览与已安装 manifest。
+fn classify_weapon_effect_role(path: &str, extension: &str) -> Option<&'static str> {
+    let normalized = normalize_path(path);
+    let parts = normalized.split('/').collect::<Vec<_>>();
+    let parts = parts
+        .strip_prefix(&["nativepc"])
+        .unwrap_or(parts.as_slice());
+
+    if extension == "efx" && parts.starts_with(&["vfx", "efx", "cm", "cm_all"]) {
+        let file_name = parts.last().copied().unwrap_or_default();
+        return Some(if file_name.starts_with("cm_critical_") {
+            "sharedWeaponCriticalEffect"
+        } else if file_name.starts_with("cm_guard_") {
+            "sharedWeaponGuardEffect"
+        } else if file_name.starts_with("cm_kan_") {
+            "sharedWeaponBounceEffect"
         } else {
-            role(
-                "globalWeaponEffectBinding",
-                "武器类别全局特效触发",
-                "该 EPV3 位于武器类别 EPV 目录，可能影响该类别多数武器；禁止自动迁移。",
-                0.94,
-                Some("MHW 全局 EPV"),
-            )
+            "sharedWeaponHitEffect"
         });
     }
-    if extension == "evwp" && normalized.contains("/wp/") {
-        return Some(role(
-            "globalWeaponEffectMapping",
-            "武器全局特效映射",
-            "EVWP 决定武器使用的全局 EPV 映射；修改可能影响整个武器类别，禁止自动迁移。",
-            0.95,
-            Some("MHW EVWP"),
-        ));
+    if extension == "efx"
+        && parts.len() >= 4
+        && parts[0] == "vfx"
+        && parts[1] == "efx"
+        && matches!(parts[2], "wp" | "wp_tu")
+    {
+        return Some("weaponLocalEffectAsset");
     }
-    if extension == "epv3" && normalized.contains("/pl/") {
-        return Some(role(
-            "armorEffectBinding",
-            "防具特效触发",
-            "该 EPV3 随防具部位部署，可能控制常驻、装备或套装触发的视觉效果。",
-            0.9,
-            Some("MHW 防具 EPV"),
-        ));
+    if extension == "epv3" && parts.len() >= 5 && parts[0] == "wp" && parts[3] == "epv" {
+        return Some("weaponLocalEpv");
+    }
+    if extension == "epv3" && parts.len() >= 4 && parts[0] == "wp" && parts[2] == "epv" {
+        return Some("weaponGlobalEpv");
+    }
+    if extension == "evwp" && parts.first() == Some(&"wp") {
+        return Some("weaponEvwp");
     }
     None
 }
@@ -2411,38 +2443,48 @@ mod tests {
     }
 
     #[test]
-    fn classifies_global_and_local_effect_paths_without_overstating_scope() {
+    fn classifies_weapon_effect_paths_without_including_armor_resources() {
         assert_eq!(
             super::classify_role("nativePC/vfx/efx/cm/cm_all/cm_critical_000.efx").role,
-            "globalCriticalEffect"
+            "sharedWeaponCriticalEffect"
         );
         assert_eq!(
             super::classify_role("nativePC/wp/two/epv/bs_two.epv3").role,
-            "globalWeaponEffectBinding"
+            "weaponGlobalEpv"
         );
         assert_eq!(
             super::classify_role("nativePC/wp/two/two010/epv/two010.epv3").role,
-            "localWeaponEffectBinding"
+            "weaponLocalEpv"
         );
         assert_eq!(
             super::classify_role("nativePC/vfx/efx/wp_TU/two/two010/two010_003.efx").role,
-            "localWeaponEffect"
+            "weaponLocalEffectAsset"
         );
+        assert!(super::classify_weapon_effect_role(
+            "nativePC/pl/f_equip/pl001_0000/body/epv/f_body001.epv3",
+            "epv3",
+        )
+        .is_none());
     }
 
     #[test]
     fn summarizes_effect_paths_for_library_refresh_without_reading_file_contents() {
         let summary = super::summarize_effect_paths([
             "nativePC/vfx/efx/cm/cm_all/cm_critical_000.efx",
+            "nativePC/vfx/efx/cm/cm_all/cm_guard_000.efx",
+            "nativePC/vfx/efx/wp/wp03/wp03_020.efx",
             "nativePC/wp/two/two010/epv/two010.epv3",
             "nativePC/wp/two/epv/bs_two.epv3",
             "nativePC/wp/two/two010/mod/two010.evwp",
+            "nativePC/pl/f_equip/pl001_0000/body/epv/f_body001.epv3",
             "nativePC/weapon/ignored.mod3",
         ]);
-        assert_eq!(summary.effect_file_count, 4);
-        assert_eq!(summary.global_critical_effect_count, 1);
-        assert_eq!(summary.local_weapon_effect_count, 1);
-        assert_eq!(summary.global_weapon_effect_count, 2);
-        assert_eq!(summary.unclassified_effect_count, 0);
+        assert_eq!(summary.weapon_effect_file_count, 6);
+        assert_eq!(summary.critical_effect_count, 1);
+        assert_eq!(summary.guard_effect_count, 1);
+        assert_eq!(summary.local_effect_asset_count, 1);
+        assert_eq!(summary.local_epv_count, 1);
+        assert_eq!(summary.global_epv_count, 1);
+        assert_eq!(summary.evwp_count, 1);
     }
 }

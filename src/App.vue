@@ -164,8 +164,8 @@ const selectedRemapGroupKey = ref("");
 const selectedRemapTargetId = ref("");
 const remapTargetSearchQuery = ref("");
 const remapArmorRank = ref<ArmorRankSection>("lowHighRank");
-// 防具改绑目标开关：控制是否显示已被其它已启用 MOD 替换的防具模型。
-const showEnabledReplacedArmorTargets = ref(true);
+// 防具改绑目标开关：控制是否显示已被其它已启用 MOD 替换的防具模型（默认不显示，便于快速挑空闲防具）。
+const showEnabledReplacedArmorTargets = ref(false);
 const manualSlingerTargetId = ref("");
 const remapSaveWarnings = ref<string[]>([]);
 const remapError = ref("");
@@ -3943,7 +3943,7 @@ onBeforeUnmount(() => {
                     type="checkbox"
                     :disabled="isApplyingRemap || remapDetails.enabled"
                   />
-                  <span>显示已启用占用</span>
+                  <span>显示已占用模型</span>
                 </label>
               </div>
             </div>
@@ -5954,21 +5954,26 @@ button.danger:hover:not(:disabled) {
   flex-wrap: wrap;
 }
 
-.remap-occupied-toggle {
+.remap-fields label.remap-occupied-toggle,
+.remap-target-label-row .remap-occupied-toggle {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--ui-muted);
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 560;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
 }
 
-.remap-occupied-toggle input {
+.remap-fields label.remap-occupied-toggle input,
+.remap-target-label-row .remap-occupied-toggle input {
   width: 14px;
   height: 14px;
   min-height: 0;
+  flex: none;
   margin: 0;
   accent-color: var(--ui-accent);
   cursor: pointer;

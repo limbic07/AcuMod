@@ -1,24 +1,22 @@
-use std::collections::HashSet;
-
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
 use crate::{
-    operations::{run_blocking_operation, OperationReporter},
-    services::{game, knowledge, mhwdata, mod_analysis, mod_library, model_recognition},
+    operations::OperationReporter,
+    services::{game, knowledge, mhwdata, mod_library, model_recognition},
     storage::config,
 };
 
-use super::{cleanup, source_search, AgentActionPlan, AgentCoordinator, AgentKnowledgeEvidence};
+use super::{source_search, AgentActionPlan, AgentCoordinator, AgentKnowledgeEvidence};
 
 const DEFAULT_RESULT_LIMIT: usize = 100;
 const MAX_RESULT_LIMIT: usize = 100;
+const MAX_MOD_DETAIL_FILES: usize = 40;
 
 pub(crate) struct ToolExecution {
     pub content: String,
     pub plan: Option<AgentActionPlan>,
-    pub cleanup_review: Option<cleanup::AgentCleanupReview>,
     pub knowledge_evidence: Vec<AgentKnowledgeEvidence>,
 }
 
@@ -27,7 +25,6 @@ impl ToolExecution {
         Self {
             content,
             plan: None,
-            cleanup_review: None,
             knowledge_evidence: Vec::new(),
         }
     }
@@ -37,7 +34,6 @@ impl ToolExecution {
         Self {
             content,
             plan: None,
-            cleanup_review: None,
             knowledge_evidence,
         }
     }
@@ -56,23 +52,6 @@ impl ToolExecution {
         Ok(Self {
             content,
             plan: Some(plan),
-            cleanup_review: None,
-            knowledge_evidence: Vec::new(),
-        })
-    }
-
-    fn cleanup_review(review: cleanup::AgentCleanupReview) -> Result<Self, String> {
-        let content = serde_json::to_string(&json!({
-            "ok": true,
-            "reviewId": review.review_id,
-            "candidateCount": review.candidate_count,
-            "awaitingUserSelection": true
-        }))
-        .map_err(|error| format!("无法序列化 AI 清理结果：{error}"))?;
-        Ok(Self {
-            content,
-            plan: None,
-            cleanup_review: Some(review),
             knowledge_evidence: Vec::new(),
         })
     }
@@ -102,98 +81,8 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "scan_mod_cleanup_candidates",
-                "description": "盘点全部已安装 MOD 的可部署文件。本地规则先处理确定保留和确定排除项，只返回需要 AcuAI 判断的模糊文件组。首次调用省略 auditId，后续分页必须复用返回的 auditId。扫描不修改任何文件。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "auditId": { "type": "string", "description": "后续分页复用首次扫描返回的审查 ID" },
-                        "offset": { "type": "integer", "minimum": 0 },
-                        "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
-                    },
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "read_mod_cleanup_text",
-                "description": "仅在无法根据文件组元数据判断时，读取当前清理审查中一个候选文件最多 32 KB 的安全文本。Rust 会拒绝二进制类型并隐藏疑似凭据和本地路径。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "auditId": { "type": "string" },
-                        "candidateId": { "type": "string" }
-                    },
-                    "required": ["auditId", "candidateId"],
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "submit_mod_cleanup_review",
-                "description": "提交全部模糊文件组的结构化分类，并与本地规则建议合并后展示给用户逐项选择。必须覆盖审查中的每个 groupId，不能漏项或重复。不会执行清理。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "auditId": { "type": "string" },
-                        "classifications": {
-                            "type": "array",
-                            "maxItems": 2000,
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "groupId": { "type": "string" },
-                                    "recommendation": { "type": "string", "enum": ["remove", "review", "keep"] },
-                                    "reason": { "type": "string" },
-                                    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
-                                },
-                                "required": ["groupId", "recommendation", "reason", "confidence"],
-                                "additionalProperties": false
-                            }
-                        }
-                    },
-                    "required": ["auditId", "classifications"],
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "get_mod_cleanup_exclusions",
-                "description": "查询当前部署排除记录，用于回答或生成恢复计划。本地 MOD 库原始文件仍然存在。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {},
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "create_cleanup_restore_plan",
-                "description": "为部署排除项生成恢复计划。scope=lastBatch 恢复最近一次，scope=mod 恢复指定稳定 MOD ID，scope=all 恢复全部。只创建计划。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "scope": { "type": "string", "enum": ["lastBatch", "mod", "all"] },
-                        "modId": { "type": "string" }
-                    },
-                    "required": ["scope"],
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
                 "name": "get_mod_details",
-                "description": "按稳定 MOD ID 查询状态、分类、替换目标和冲突摘要。",
+                "description": "按稳定 MOD ID 查询状态、分类、替换目标、冲突摘要和精简部署文件路径列表。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -309,24 +198,6 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                         "restoreDefault": { "type": "boolean" }
                     },
                     "required": ["modId", "groupKey"],
-                    "additionalProperties": false
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "analyze_installed_mod",
-                "description": "分析一个已安装 MOD 的全部文件作用、资源组件和依赖关系。必须先用 search_local_mods 取得稳定 MOD ID；支持按路径、作用、组件或替换目标过滤并分页。报告由本地路径规则、二进制解析器和已安装 MOD 技术知识共同生成。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "modId": { "type": "string", "description": "search_local_mods 返回的稳定 MOD ID" },
-                        "query": { "type": "string", "description": "可选：文件路径、扩展名、作用、组件或替换目标" },
-                        "offset": { "type": "integer", "minimum": 0 },
-                        "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
-                    },
-                    "required": ["modId"],
                     "additionalProperties": false
                 }
             }
@@ -516,12 +387,6 @@ pub(crate) fn tool_label(name: &str) -> &'static str {
         "create_mod_action_plan" => "生成 MOD 操作计划",
         "create_conflict_order_plan" => "生成冲突优先级计划",
         "create_model_remap_plan" => "生成模型改绑计划",
-        "scan_mod_cleanup_candidates" => "扫描可清理文件",
-        "read_mod_cleanup_text" => "读取候选文本",
-        "submit_mod_cleanup_review" => "整理清理建议",
-        "get_mod_cleanup_exclusions" => "查询清理记录",
-        "create_cleanup_restore_plan" => "生成清理恢复计划",
-        "analyze_installed_mod" => "分析 MOD 文件",
         "search_knowledge" => "查询 MHW 知识库",
         "read_knowledge_result" => "读取知识资料",
         "lookup_game_entities" => "查询游戏实体",
@@ -636,114 +501,6 @@ pub(crate) async fn execute_tool(
             .await
             .map_err(|error| format!("模型改绑计划生成任务失败：{error}"))??;
             ToolExecution::plan(plan)
-        }
-        "scan_mod_cleanup_candidates" => {
-            let args = parse_arguments::<CleanupScanArgs>(arguments)?;
-            let audit = if let Some(audit_id) = args.audit_id.as_deref() {
-                coordinator.get_cleanup_audit(audit_id)?
-            } else {
-                if args.offset.unwrap_or(0) != 0 {
-                    return Err("首次清理扫描必须从 offset 0 开始。".to_string());
-                }
-                let worker_app = app.clone();
-                let audit = run_blocking_operation(
-                    app.clone(),
-                    "agentCleanupScan",
-                    "正在扫描可清理 MOD 文件",
-                    move |progress| cleanup::scan_audit(&worker_app, &progress),
-                )
-                .await?;
-                coordinator.store_cleanup_audit(audit.clone())?;
-                audit
-            };
-            if audit.ai_groups.is_empty() && audit.scan.local_remove_count > 0 {
-                let review = cleanup::create_review(coordinator, &audit.audit_id, Vec::new())?;
-                return ToolExecution::cleanup_review(review);
-            }
-            let limit = args.limit.unwrap_or(100).clamp(1, 100);
-            let (start, end, next_offset) =
-                pagination_bounds(audit.ai_groups.len(), args.offset.unwrap_or(0), limit);
-            let page = &audit.ai_groups[start..end];
-            Ok(ToolExecution::query(
-                json!({
-                    "ok": true,
-                    "auditId": audit.audit_id,
-                    "ruleVersion": audit.scan.rule_version,
-                    "scannedFileCount": audit.scan.scanned_file_count,
-                    "localKeepCount": audit.scan.local_keep_count,
-                    "localSuggestedCount": audit.scan.local_remove_count,
-                    "aiFileCount": audit.scan.ai_review_count,
-                    "total": audit.ai_groups.len(),
-                    "offset": start,
-                    "returned": page.len(),
-                    "nextOffset": next_offset,
-                    "groups": page,
-                    "message": audit.scan.message
-                })
-                .to_string(),
-            ))
-        }
-        "submit_mod_cleanup_review" => {
-            let args = parse_arguments::<CleanupReviewArgs>(arguments)?;
-            let review = cleanup::create_review(coordinator, &args.audit_id, args.classifications)?;
-            ToolExecution::cleanup_review(review)
-        }
-        "read_mod_cleanup_text" => {
-            let args = parse_arguments::<CleanupTextArgs>(arguments)?;
-            let preview =
-                cleanup::read_text_preview(app, coordinator, &args.audit_id, &args.candidate_id)?;
-            Ok(ToolExecution::query(
-                serde_json::to_string(&json!({
-                    "ok": true,
-                    "candidateId": preview.candidate_id,
-                    "libraryRelativePath": preview.library_relative_path,
-                    "content": preview.content,
-                    "truncated": preview.truncated
-                }))
-                .map_err(|error| format!("无法序列化候选文本：{error}"))?,
-            ))
-        }
-        "get_mod_cleanup_exclusions" => {
-            parse_arguments::<EmptyArgs>(arguments)?;
-            let worker_app = app.clone();
-            let exclusions = tauri::async_runtime::spawn_blocking(move || {
-                mod_library::list_mod_cleanup_exclusions(&worker_app)
-            })
-            .await
-            .map_err(|error| format!("清理记录查询任务失败：{error}"))??;
-            Ok(ToolExecution::query(
-                serde_json::to_string(&json!({ "ok": true, "exclusions": exclusions }))
-                    .map_err(|error| format!("无法序列化清理记录：{error}"))?,
-            ))
-        }
-        "create_cleanup_restore_plan" => {
-            let args = parse_arguments::<CleanupRestorePlanArgs>(arguments)?;
-            let worker_app = app.clone();
-            let worker_coordinator = coordinator.clone();
-            let plan = tauri::async_runtime::spawn_blocking(move || {
-                super::create_cleanup_restore_plan(
-                    &worker_app,
-                    &worker_coordinator,
-                    &args.scope,
-                    args.mod_id,
-                )
-            })
-            .await
-            .map_err(|error| format!("清理恢复计划生成任务失败：{error}"))??;
-            ToolExecution::plan(plan)
-        }
-        "analyze_installed_mod" => {
-            let args = parse_arguments::<AnalyzeInstalledModArgs>(arguments)?;
-            let worker_app = app.clone();
-            let report = tauri::async_runtime::spawn_blocking(move || {
-                mod_analysis::analyze_mod(&worker_app, &args.mod_id, &OperationReporter::default())
-                    .map(|report| (report, args))
-            })
-            .await
-            .map_err(|error| format!("MOD 文件分析任务失败：{error}"))??;
-            let evidence = mod_analysis_evidence(&report.0);
-            mod_analysis_tool_result(report.0, report.1, &evidence)
-                .map(|content| ToolExecution::knowledge_query(content, evidence))
         }
         "search_knowledge" => {
             let args = parse_arguments::<SearchKnowledgeArgs>(arguments)?;
@@ -984,35 +741,6 @@ struct CreateModelRemapPlanArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CleanupScanArgs {
-    audit_id: Option<String>,
-    offset: Option<usize>,
-    limit: Option<usize>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CleanupReviewArgs {
-    audit_id: String,
-    classifications: Vec<cleanup::CleanupClassification>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CleanupTextArgs {
-    audit_id: String,
-    candidate_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CleanupRestorePlanArgs {
-    scope: String,
-    mod_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SearchModSourcesArgs {
     query: String,
 }
@@ -1077,15 +805,6 @@ struct ReadKnowledgeResultArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GetArmorSetCraftingArgs {
     armor_set_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AnalyzeInstalledModArgs {
-    mod_id: String,
-    query: Option<String>,
-    offset: Option<usize>,
-    limit: Option<usize>,
 }
 
 fn parse_arguments<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, String> {
@@ -1155,145 +874,6 @@ fn web_source_evidence(
         pack_version: "live".to_string(),
         source_tier: "webReference".to_string(),
     }]
-}
-
-fn local_mod_analysis_evidence_id(report: &mod_analysis::ModAnalysisReport) -> String {
-    format!(
-        "acumod-local-analysis:{}:{}:{}",
-        report.analyzer_version, report.mod_id, report.content_sha256
-    )
-}
-
-fn mod_analysis_evidence(report: &mod_analysis::ModAnalysisReport) -> Vec<AgentKnowledgeEvidence> {
-    // 本地文件分析本身是实际读取到的证据；关联知识命中仍只是候选，不能直接显示为引用。
-    vec![AgentKnowledgeEvidence {
-        // 本地分析报告是文件、组件和依赖结论的第一手证据；它不依赖知识包是否存在。
-        evidence_id: local_mod_analysis_evidence_id(report),
-        title: format!("{} 的本地文件分析", report.mod_name),
-        game_version: "本地只读分析".to_string(),
-        confidence: 1.0,
-        source_title: Some("Acumod 本地 MOD 分析器".to_string()),
-        source_url: None,
-        pack_id: "acumod-local-analysis".to_string(),
-        pack_version: report.analyzer_version.to_string(),
-        source_tier: "localAnalysis".to_string(),
-    }]
-}
-
-fn mod_analysis_tool_result(
-    report: mod_analysis::ModAnalysisReport,
-    args: AnalyzeInstalledModArgs,
-    evidence: &[AgentKnowledgeEvidence],
-) -> Result<String, String> {
-    let query = args.query.unwrap_or_default().trim().to_lowercase();
-    let matching_files = report
-        .files
-        .iter()
-        .filter(|file| {
-            query.is_empty()
-                || file
-                    .effective_deploy_relative_path
-                    .to_lowercase()
-                    .contains(&query)
-                || file.role.to_lowercase().contains(&query)
-                || file.role_label.to_lowercase().contains(&query)
-                || file.component_label.to_lowercase().contains(&query)
-                || file
-                    .replacement_targets
-                    .iter()
-                    .any(|target| target.to_lowercase().contains(&query))
-        })
-        .collect::<Vec<_>>();
-    let total = matching_files.len();
-    let limit = args.limit.unwrap_or(50).clamp(1, 100);
-    let (start, end, next_offset) = pagination_bounds(total, args.offset.unwrap_or(0), limit);
-    let page = &matching_files[start..end];
-    let page_file_ids = page
-        .iter()
-        .map(|file| file.file_id.as_str())
-        .collect::<HashSet<_>>();
-    let files = page
-        .iter()
-        .map(|file| {
-            json!({
-                "fileId": file.file_id,
-                "deployPath": file.effective_deploy_relative_path,
-                "originalDeployPath": (file.source_deploy_relative_path != file.effective_deploy_relative_path).then_some(&file.source_deploy_relative_path),
-                "role": file.role_label,
-                "component": file.component_label,
-                "replacementTargets": file.replacement_targets,
-                "references": file.references,
-                "confidence": file.confidence,
-                "excludedFromDeployment": file.excluded_from_deployment,
-                "evidence": file.evidence
-            })
-        })
-        .collect::<Vec<_>>();
-    let edges = report
-        .edges
-        .iter()
-        .filter(|edge| {
-            page_file_ids.contains(edge.from_file_id.as_str())
-                || edge
-                    .to_file_id
-                    .as_deref()
-                    .is_some_and(|target| page_file_ids.contains(target))
-        })
-        .take(300)
-        .map(|edge| {
-            json!({
-                "fromFileId": edge.from_file_id,
-                "toFileId": edge.to_file_id,
-                "targetReference": edge.target_reference,
-                "relation": edge.relation_label,
-                "evidence": edge.evidence,
-                "confidence": edge.confidence
-            })
-        })
-        .collect::<Vec<_>>();
-    let components = report
-        .components
-        .iter()
-        .take(100)
-        .map(|component| {
-            json!({
-                "componentId": component.component_id,
-                "kind": component.kind,
-                "label": component.label,
-                "fileCount": component.file_count,
-                "roles": component.roles,
-                "replacementTargets": component.replacement_targets,
-                "confidence": component.confidence
-            })
-        })
-        .collect::<Vec<_>>();
-    serde_json::to_string(&json!({
-        "ok": true,
-        "modId": report.mod_id,
-        "modName": report.mod_name,
-        "analyzerVersion": report.analyzer_version,
-        "cacheHit": report.cache_hit,
-        "summary": {
-            "fileCount": report.file_count,
-            "recognizedFileCount": report.recognized_file_count,
-            "unknownFileCount": report.unknown_file_count,
-            "componentCount": report.component_count,
-            "dependencyCount": report.edges.len(),
-            "message": report.message
-        },
-        "filter": query,
-        "total": total,
-        "offset": start,
-        "returned": files.len(),
-        "nextOffset": next_offset,
-        "components": components,
-        "files": files,
-        "dependencies": edges,
-        // 与 ToolExecution 的证据集合一致，使模型能够引用本地文件分析和技术知识来源。
-        "knowledgeEvidence": evidence,
-        "warnings": report.warnings
-    }))
-    .map_err(|error| format!("无法序列化 MOD 文件分析结果：{error}"))
 }
 
 async fn load_snapshot(app: &AppHandle) -> Result<mod_library::ModWorkspaceSnapshot, String> {
@@ -1479,6 +1059,9 @@ fn get_mod_details(
             "partiallyOverridden": item.partially_overridden,
             "categories": item.categories.iter().map(|value| value.name.as_str()).collect::<Vec<_>>(),
             "replacements": replacement_summaries(&item.model_replacements),
+            "fileCount": item.file_count,
+            "files": item.files.iter().take(MAX_MOD_DETAIL_FILES).map(|file| file.deploy_relative_path.as_str()).collect::<Vec<_>>(),
+            "filesTruncated": item.files.len() > MAX_MOD_DETAIL_FILES,
             "conflicts": conflicts
         }));
     }
@@ -1573,34 +1156,9 @@ fn pagination_bounds(total: usize, offset: usize, limit: usize) -> (usize, usize
 #[cfg(test)]
 mod tests {
     use super::{
-        mod_analysis_evidence, mod_analysis_tool_result, normalized_limit, pagination_bounds,
-        tool_definitions, AnalyzeInstalledModArgs, DEFAULT_RESULT_LIMIT, MAX_RESULT_LIMIT,
+        normalized_limit, pagination_bounds, tool_definitions, DEFAULT_RESULT_LIMIT,
+        MAX_RESULT_LIMIT,
     };
-    use crate::services::mod_analysis::{ModAnalysisReport, ModKnowledgeEvidence};
-
-    fn empty_mod_report() -> ModAnalysisReport {
-        ModAnalysisReport {
-            schema_version: 1,
-            analyzer_version: 2,
-            mod_id: "mod-1".to_string(),
-            mod_name: "测试 MOD".to_string(),
-            inventory_sha256: "inventory".to_string(),
-            content_sha256: "content".to_string(),
-            knowledge_signature: "knowledge".to_string(),
-            file_count: 0,
-            total_size_bytes: 0,
-            recognized_file_count: 0,
-            unknown_file_count: 0,
-            component_count: 0,
-            files: Vec::new(),
-            components: Vec::new(),
-            edges: Vec::new(),
-            knowledge_evidence: Vec::new(),
-            warnings: Vec::new(),
-            cache_hit: false,
-            message: "测试".to_string(),
-        }
-    }
 
     #[test]
     fn local_mod_results_can_continue_after_the_first_hundred_items() {
@@ -1613,51 +1171,6 @@ mod tests {
         assert_eq!(pagination_bounds(10, 99, 100), (10, 10, None));
         assert_eq!(normalized_limit(None), DEFAULT_RESULT_LIMIT);
         assert_eq!(normalized_limit(Some(999)), MAX_RESULT_LIMIT);
-    }
-
-    #[test]
-    fn local_mod_analysis_is_always_an_agent_evidence_source() {
-        let mut report = empty_mod_report();
-        report.knowledge_evidence.push(ModKnowledgeEvidence {
-            result_id: "modding-mod3".to_string(),
-            title: "MOD3 模型资源".to_string(),
-            snippet: "测试".to_string(),
-            game_version: "15.23".to_string(),
-            confidence: 0.98,
-            source_title: Some("测试资料".to_string()),
-            source_url: None,
-            pack_id: "mhw-modding".to_string(),
-            pack_version: "dev".to_string(),
-        });
-        let evidence = mod_analysis_evidence(&report);
-        assert_eq!(evidence.len(), 2);
-        assert_eq!(
-            evidence[0].evidence_id,
-            "acumod-local-analysis:2:mod-1:content"
-        );
-        assert_eq!(
-            evidence[0].source_title.as_deref(),
-            Some("Acumod 本地 MOD 分析器")
-        );
-        assert_eq!(evidence[0].source_tier, "localAnalysis");
-        assert_eq!(evidence[1].evidence_id, "mhw-modding:dev:modding-mod3");
-
-        let content = mod_analysis_tool_result(
-            report,
-            AnalyzeInstalledModArgs {
-                mod_id: "mod-1".to_string(),
-                query: None,
-                offset: None,
-                limit: None,
-            },
-            &evidence,
-        )
-        .unwrap();
-        let tool_result = serde_json::from_str::<serde_json::Value>(&content).unwrap();
-        assert_eq!(
-            tool_result["knowledgeEvidence"][0]["evidenceId"],
-            "acumod-local-analysis:2:mod-1:content"
-        );
     }
 
     #[test]

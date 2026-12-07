@@ -1,31 +1,19 @@
 <script setup lang="ts">
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
 import MarkdownIt from "markdown-it";
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import {
   cancelAgentActionPlan,
   clearAgentSession,
   confirmAgentActionPlan,
-  createAgentCleanupPlan,
   getAgentSettings,
   startAgentTurn,
   type AgentActionPlan,
   type AgentActionResult,
-  type AgentCleanupReview,
-  type AgentCleanupReviewItem,
   type AgentEvent,
   type AgentKnowledgeEvidence,
   type AgentSettings,
 } from "../api/agent";
-import { installModFromArchive, openModCleanupCandidateFolder } from "../api/modLibrary";
-import type { ModArchiveImportOutcome } from "../api/modLibrary";
-import UiIcon from "./UiIcon.vue";
-import {
-  listenDownloadWatch,
-  startDownloadWatch,
-  type DownloadWatchEvent,
-} from "../api/downloadWatch";
 
 interface ChatMessage {
   id: number;
@@ -34,7 +22,6 @@ interface ChatMessage {
   complete: boolean;
   renderedHtml: string;
   actionPlans: VisibleActionPlan[];
-  cleanupReviews: VisibleCleanupReview[];
   knowledgeEvidence: AgentKnowledgeEvidence[];
 }
 
@@ -42,22 +29,6 @@ interface VisibleActionPlan {
   plan: AgentActionPlan;
   status: "pending" | "executing" | "completed" | "partiallyFailed" | "cancelled" | "failed";
   result: AgentActionResult | null;
-  error: string;
-}
-
-interface VisibleCleanupReview {
-  review: AgentCleanupReview;
-  selectedCandidateIds: string[];
-  status: "selecting" | "creating" | "planned" | "failed";
-  error: string;
-}
-
-interface DetectedDownload {
-  watchId: string;
-  sourceUrl: string;
-  filePath: string;
-  fileName: string;
-  sizeBytes: number;
   error: string;
 }
 
@@ -70,7 +41,6 @@ const emit = defineEmits<{
   close: [];
   openSettings: [];
   workspaceChanged: [];
-  archiveImportReady: [outcome: ModArchiveImportOutcome];
 }>();
 
 const settings = ref<AgentSettings | null>(null);
@@ -81,15 +51,9 @@ const error = ref("");
 const isLoadingSettings = ref(false);
 const isSending = ref(false);
 const activePlanId = ref("");
-const activeCleanupReviewId = ref("");
-const openingCleanupCandidateId = ref("");
-const downloadWatchDirectory = ref("");
-const detectedDownloads = ref<DetectedDownload[]>([]);
-const importingDownloadWatchId = ref("");
 const messageList = ref<HTMLElement | null>(null);
 const shouldAutoScroll = ref(true);
 let nextMessageId = 1;
-let stopDownloadWatchListener: (() => void) | undefined;
 const markdown = new MarkdownIt({
   html: false,
   breaks: true,
@@ -131,111 +95,9 @@ async function openMarkdownLink(event: MouseEvent) {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new Error("不支持的链接协议");
     }
-    // 知识库证据链接只用于阅读资料，不应被误当成下载入口创建监听会话。
-    const isKnowledgeEvidenceLink = Boolean(target?.closest(".knowledge-evidence-card"));
-    if (!isKnowledgeEvidenceLink && isModSourceUrl(url)) {
-      await openModSourceAndWaitForDownload(url.toString());
-    } else {
-      await openUrl(url.toString());
-    }
+    await openUrl(url.toString());
   } catch {
     error.value = "无法打开回答中的链接。";
-  }
-}
-
-function isModSourceUrl(url: URL) {
-  return new Set([
-    "nexusmods.com",
-    "www.nexusmods.com",
-    "moddb.com",
-    "www.moddb.com",
-    "github.com",
-    "www.curseforge.com",
-    "caimogu.cc",
-    "www.caimogu.cc",
-    "caimogu.org",
-    "www.caimogu.org",
-    "mod.3dmgame.com",
-    "dl.3dmgame.com",
-  ]).has(url.hostname.toLowerCase());
-}
-
-/** 下载发现卡片只展示来源域名，避免较长链接挤占操作区域。 */
-function downloadSourceLabel(sourceUrl: string) {
-  try {
-    return new URL(sourceUrl).hostname;
-  } catch {
-    return "来源页面";
-  }
-}
-
-async function openModSourceAndWaitForDownload(sourceUrl: string) {
-  if (!downloadWatchDirectory.value) {
-    const selected = await openDirectoryDialog({
-      title: "选择浏览器下载 MOD 使用的目录",
-      directory: true,
-      multiple: false,
-    });
-    if (typeof selected !== "string") {
-      return;
-    }
-    downloadWatchDirectory.value = selected;
-  }
-  const watch = await startDownloadWatch(downloadWatchDirectory.value, sourceUrl);
-  statusMessage.value = watch.message;
-  await openUrl(sourceUrl);
-}
-
-function handleDownloadWatch(event: DownloadWatchEvent) {
-  if (event.status === "found" && event.filePath && event.fileName && event.sizeBytes !== null) {
-    // 同一文件可能被两个来源点击会话同时发现；文件路径才是用户需要确认的唯一对象。
-    if (!detectedDownloads.value.some((item) => item.filePath === event.filePath)) {
-      detectedDownloads.value.push({
-        watchId: event.watchId,
-        sourceUrl: event.sourceUrl,
-        filePath: event.filePath,
-        fileName: event.fileName,
-        sizeBytes: event.sizeBytes,
-        error: "",
-      });
-    }
-    statusMessage.value = event.message;
-  } else {
-    statusMessage.value = event.message;
-  }
-  void scrollToLatest();
-}
-
-function dismissDetectedDownloads() {
-  // 仅移除界面提示，绝不触碰浏览器下载文件或 MOD 库内容。
-  detectedDownloads.value = [];
-  statusMessage.value = "已关闭下载文件提示。";
-}
-
-async function importDetectedDownload(download: DetectedDownload) {
-  if (importingDownloadWatchId.value) {
-    return;
-  }
-  importingDownloadWatchId.value = download.watchId;
-  download.error = "";
-  try {
-    const outcome = await installModFromArchive(download.filePath, false);
-    detectedDownloads.value = detectedDownloads.value.filter(
-      (item) => item.watchId !== download.watchId,
-    );
-    if (outcome.status === "ambiguous") {
-      statusMessage.value = "已识别下载归档，需要选择导入分支，请在导入页面继续。";
-      emit("archiveImportReady", outcome);
-    } else {
-      const modName = outcome.installResult?.name ?? download.fileName;
-      statusMessage.value =
-        outcome.status === "alreadyInstalled" ? `MOD 已在库中：${modName}` : `已成功导入 MOD：${modName}`;
-      emit("workspaceChanged");
-    }
-  } catch (value) {
-    download.error = visibleError(value);
-  } finally {
-    importingDownloadWatchId.value = "";
   }
 }
 
@@ -292,22 +154,6 @@ function applyAgentEvent(event: AgentEvent, assistant: ChatMessage) {
       void scrollToLatest();
     }
   }
-  if (event.kind === "cleanupReviewReady" && event.cleanupReview) {
-    const known = assistant.cleanupReviews.some(
-      (item) => item.review.reviewId === event.cleanupReview?.reviewId,
-    );
-    if (!known) {
-      assistant.cleanupReviews.push({
-        review: event.cleanupReview,
-        selectedCandidateIds: event.cleanupReview.items
-          .filter((item) => item.selectedByDefault)
-          .map((item) => item.candidateId),
-        status: "selecting",
-        error: "",
-      });
-      void scrollToLatest();
-    }
-  }
   if (event.kind === "knowledgeEvidenceReady") {
     const known = new Set(assistant.knowledgeEvidence.map((item) => item.evidenceId));
     for (const item of event.knowledgeEvidence) {
@@ -342,7 +188,6 @@ async function sendMessage() {
     complete: true,
     renderedHtml: "",
     actionPlans: [],
-    cleanupReviews: [],
     knowledgeEvidence: [],
   };
   const assistantMessage: ChatMessage = {
@@ -352,7 +197,6 @@ async function sendMessage() {
     complete: false,
     renderedHtml: "",
     actionPlans: [],
-    cleanupReviews: [],
     knowledgeEvidence: [],
   };
   messages.value.push(userMessage, assistantMessage);
@@ -394,44 +238,6 @@ async function sendQuickPrompt(prompt: string) {
   await sendMessage();
 }
 
-function cleanupReviewGroups(review: AgentCleanupReview) {
-  const groups = new Map<string, { modId: string; modName: string; items: AgentCleanupReviewItem[] }>();
-  for (const item of review.items.filter((item) => item.recommendation !== "keep")) {
-    const group = groups.get(item.modId) ?? {
-      modId: item.modId,
-      modName: item.modName,
-      items: [],
-    };
-    group.items.push(item);
-    groups.set(item.modId, group);
-  }
-  return [...groups.values()];
-}
-
-function cleanupRecommendationLabel(item: AgentCleanupReviewItem) {
-  if (item.recommendation === "remove") {
-    return "建议清理";
-  }
-  if (item.recommendation === "review") {
-    return "需要确认";
-  }
-  return "建议保留";
-}
-
-function cleanupDecisionSourceLabel(item: AgentCleanupReviewItem) {
-  return item.decisionSource === "localRule" ? "本地规则" : "AcuAI";
-}
-
-function cleanupRiskLabel(item: AgentCleanupReviewItem) {
-  if (item.riskLevel === "high") {
-    return "高风险";
-  }
-  if (item.riskLevel === "medium") {
-    return "需谨慎";
-  }
-  return "低风险";
-}
-
 function knowledgeEvidenceMeta(item: AgentKnowledgeEvidence) {
   const tier = {
     localVerified: "本地数值资料",
@@ -439,105 +245,7 @@ function knowledgeEvidenceMeta(item: AgentKnowledgeEvidence) {
     localAnalysis: "本地文件分析",
     webReference: "联网参考资料",
   }[item.sourceTier];
-  // 版本属于可追溯元数据，不应干扰正常问答；用户主动追问时再由 AcuAI 说明。
   return `${tier} · ${item.sourceTitle || item.packId} · 可信度 ${Math.round(item.confidence * 100)}%`;
-}
-
-function formatFileSize(sizeBytes: number) {
-  if (sizeBytes < 1024) {
-    return `${sizeBytes} B`;
-  }
-  if (sizeBytes < 1024 * 1024) {
-    return `${(sizeBytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function updateCleanupSelection(review: VisibleCleanupReview, candidateId: string, selected: boolean) {
-  const selectedIds = new Set(review.selectedCandidateIds);
-  if (selected) {
-    selectedIds.add(candidateId);
-  } else {
-    selectedIds.delete(candidateId);
-  }
-  review.selectedCandidateIds = [...selectedIds];
-}
-
-function updateCleanupSelectionFromEvent(
-  review: VisibleCleanupReview,
-  candidateId: string,
-  event: Event,
-) {
-  const target = event.target;
-  updateCleanupSelection(
-    review,
-    candidateId,
-    target instanceof HTMLInputElement && target.checked,
-  );
-}
-
-function cleanupReviewStatusLabel(review: VisibleCleanupReview) {
-  if (review.status === "creating") {
-    return "正在生成计划";
-  }
-  if (review.status === "planned") {
-    return "已生成计划";
-  }
-  if (review.status === "failed") {
-    return "生成失败";
-  }
-  return "待选择";
-}
-
-async function createCleanupPlan(message: ChatMessage, review: VisibleCleanupReview) {
-  if (
-    isSending.value
-    || activeCleanupReviewId.value
-    || review.status !== "selecting"
-    || review.selectedCandidateIds.length === 0
-  ) {
-    return;
-  }
-  activeCleanupReviewId.value = review.review.reviewId;
-  review.status = "creating";
-  review.error = "";
-  try {
-    const plan = await createAgentCleanupPlan(
-      review.review.reviewId,
-      review.selectedCandidateIds,
-    );
-    message.actionPlans.push({
-      plan,
-      status: "pending",
-      result: null,
-      error: "",
-    });
-    review.status = "planned";
-    await scrollToLatest();
-  } catch (value) {
-    review.status = "failed";
-    review.error = visibleError(value);
-  } finally {
-    activeCleanupReviewId.value = "";
-  }
-}
-
-async function openCleanupCandidateFolder(
-  review: VisibleCleanupReview,
-  item: AgentCleanupReviewItem,
-) {
-  if (openingCleanupCandidateId.value) {
-    return;
-  }
-  openingCleanupCandidateId.value = item.candidateId;
-  review.error = "";
-  try {
-    await openModCleanupCandidateFolder(item.modId, item.candidateId);
-  } catch (value) {
-    review.error = visibleError(value);
-  } finally {
-    openingCleanupCandidateId.value = "";
-  }
 }
 
 async function clearConversation() {
@@ -572,11 +280,7 @@ async function confirmPlan(item: VisibleActionPlan) {
     const result = await confirmAgentActionPlan(item.plan.planId);
     item.result = result;
     item.status = result.status;
-    if (result.archiveImport?.status === "ambiguous") {
-      emit("archiveImportReady", result.archiveImport);
-    } else {
-      emit("workspaceChanged");
-    }
+    emit("workspaceChanged");
   } catch (value) {
     // 后端计划在确认时即被消费；状态漂移或业务失败后必须重新生成，不能重复提交旧计划。
     item.status = "failed";
@@ -618,20 +322,6 @@ watch(
   },
   { immediate: true },
 );
-
-onMounted(() => {
-  void listenDownloadWatch(handleDownloadWatch)
-    .then((unlisten) => {
-      stopDownloadWatchListener = unlisten;
-    })
-    .catch(() => {
-      // Browser-only Vite development has no Tauri event API.
-    });
-});
-
-onBeforeUnmount(() => {
-  stopDownloadWatchListener?.();
-});
 </script>
 
 <template>
@@ -675,44 +365,16 @@ onBeforeUnmount(() => {
       <button type="button" @click="openSettings">前往设置</button>
     </div>
     <template v-else>
-      <section v-if="detectedDownloads.length" class="download-watch-card">
-        <header class="download-watch-card__heading">
-          <strong>发现浏览器下载文件</strong>
-          <button
-            type="button"
-            class="download-watch-card__close"
-            title="关闭下载文件提示"
-            aria-label="关闭下载文件提示"
-            @click="dismissDetectedDownloads"
-          >
-            ×
-          </button>
-        </header>
-        <div v-for="download in detectedDownloads" :key="download.watchId">
-          <span>
-            {{ download.fileName }} · {{ formatFileSize(download.sizeBytes) }}
-            · 来源：{{ downloadSourceLabel(download.sourceUrl) }}
-          </span>
-          <button
-            type="button"
-            :disabled="Boolean(importingDownloadWatchId)"
-            @click="importDetectedDownload(download)"
-          >
-            {{ importingDownloadWatchId === download.watchId ? "正在导入" : "导入此文件" }}
-          </button>
-          <p v-if="download.error" class="plan-error">{{ download.error }}</p>
-        </div>
-      </section>
       <div ref="messageList" class="message-list" aria-live="polite" @scroll.passive="handleMessageListScroll">
         <div v-if="messages.length === 0" class="welcome-message">
           <strong>DeepSeek V4 已就绪</strong>
-          <span>可以查询本地 MOD，也可以直接描述想要的 MOD，由助手联网搜索。</span>
+          <span>可以用自然语言查询、启停、调整冲突或改绑本地 MOD，也可以让助手联网搜索 MOD 页面（下载后直接拖入窗口导入）。</span>
           <div class="agent-quick-actions">
-            <button type="button" @click="sendQuickPrompt('扫描全部已安装 MOD 中不影响 MOD 生效的冗余文件')">
-              扫描可清理文件
+            <button type="button" @click="sendQuickPrompt('帮我列出当前已启用的 MOD 和冲突情况')">
+              查看已启用与冲突
             </button>
-            <button type="button" @click="sendQuickPrompt('查看当前清理记录，并帮我恢复最近一次清理')">
-              恢复最近清理
+            <button type="button" @click="sendQuickPrompt('帮我找几个高评价的太刀外观 MOD')">
+              搜索太刀 MOD
             </button>
           </div>
         </div>
@@ -747,105 +409,6 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </details>
-
-          <section
-            v-for="cleanup in message.cleanupReviews"
-            :key="cleanup.review.reviewId"
-            class="cleanup-review-card"
-          >
-            <div class="cleanup-review-heading">
-              <div>
-                <strong>MOD 文件清理建议</strong>
-                <span>{{ cleanup.review.candidateCount }} 个候选</span>
-              </div>
-              <span>{{ cleanupReviewStatusLabel(cleanup) }}</span>
-            </div>
-            <p>{{ cleanup.review.message }}</p>
-            <div class="cleanup-audit-summary">
-              <span>扫描 {{ cleanup.review.scannedFileCount }}</span>
-              <span>本地建议 {{ cleanup.review.localRemoveCount }}</span>
-              <span>AcuAI 审核 {{ cleanup.review.aiReviewCount }}</span>
-            </div>
-            <p class="cleanup-safety-note">只排除游戏目录部署，本地 MOD 库原始文件不会删除。</p>
-
-            <div class="cleanup-review-groups">
-              <details
-                v-for="group in cleanupReviewGroups(cleanup.review)"
-                :key="group.modId"
-                open
-              >
-                <summary>
-                  <strong>{{ group.modName }}</strong>
-                  <span>{{ group.items.length }} 个文件</span>
-                </summary>
-                <div class="cleanup-review-items">
-                  <div
-                    v-for="item in group.items"
-                    :key="item.candidateId"
-                    class="cleanup-review-item"
-                    :class="`recommendation-${item.recommendation}`"
-                  >
-                    <label class="cleanup-review-select">
-                      <input
-                        type="checkbox"
-                        :checked="cleanup.selectedCandidateIds.includes(item.candidateId)"
-                        :disabled="cleanup.status !== 'selecting'"
-                        @change="updateCleanupSelectionFromEvent(
-                          cleanup,
-                          item.candidateId,
-                          $event,
-                        )"
-                      />
-                      <span class="cleanup-item-content">
-                        <span class="cleanup-item-title">
-                          <strong>{{ item.libraryRelativePath }}</strong>
-                          <span :class="`recommendation-${item.recommendation}`">
-                            {{ cleanupRecommendationLabel(item) }}
-                          </span>
-                        </span>
-                        <span>{{ item.reason }}</span>
-                        <small>
-                          {{ cleanupDecisionSourceLabel(item) }}
-                          · {{ cleanupRiskLabel(item) }}
-                          ·
-                          可信度 {{ Math.round(item.confidence * 100) }}%
-                          · {{ formatFileSize(item.sizeBytes) }}
-                          · {{ item.currentlyDeployed ? "当前已部署" : "当前未部署" }}
-                        </small>
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      class="cleanup-folder-button"
-                      :disabled="Boolean(openingCleanupCandidateId)"
-                      :aria-label="openingCleanupCandidateId === item.candidateId
-                        ? '正在打开所在文件夹'
-                        : '打开候选文件所在文件夹'"
-                      :data-tooltip="openingCleanupCandidateId === item.candidateId
-                        ? '正在打开文件夹'
-                        : '打开所在文件夹'"
-                      @click="openCleanupCandidateFolder(cleanup, item)"
-                    >
-                      <UiIcon v-if="openingCleanupCandidateId === item.candidateId" class="spinning-icon" name="loader" />
-                      <UiIcon v-else name="folder" />
-                    </button>
-                  </div>
-                </div>
-              </details>
-            </div>
-
-            <p v-if="cleanup.error" class="plan-error">{{ cleanup.error }}</p>
-            <div v-if="cleanup.status === 'selecting'" class="cleanup-review-actions">
-              <span>已选择 {{ cleanup.selectedCandidateIds.length }} 项</span>
-              <button
-                type="button"
-                :disabled="Boolean(activeCleanupReviewId) || cleanup.selectedCandidateIds.length === 0"
-                @click="createCleanupPlan(message, cleanup)"
-              >
-                生成清理计划
-              </button>
-            </div>
-          </section>
 
           <section
             v-for="item in message.actionPlans"

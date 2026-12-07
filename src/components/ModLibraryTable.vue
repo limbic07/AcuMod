@@ -58,7 +58,6 @@ const emit = defineEmits<{
   disable: [mod: InstalledModSummary];
   uninstall: [mod: InstalledModSummary];
   manageRemap: [mod: InstalledModSummary];
-  analyze: [mod: InstalledModSummary];
   reorder: [modIds: string[], targetModIds: string[], placeAfter: boolean];
   batchEnable: [mods: InstalledModSummary[]];
   batchDisable: [mods: InstalledModSummary[]];
@@ -1369,9 +1368,6 @@ watch(
                   <h4>本地文件</h4>
                   <p>{{ mod.fileCount }} 个文件</p>
                   <p class="detail-path">{{ mod.contentPath }}</p>
-                  <button type="button" class="detail-command" @click="$emit('analyze', mod)">
-                    分析文件作用
-                  </button>
                 </section>
                 <section>
                   <h4>部署根目录</h4>

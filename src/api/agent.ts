@@ -1,5 +1,4 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { ModArchiveImportOutcome } from "./modLibrary";
 
 export type DeepSeekModel = "v4Flash" | "v4Pro";
 
@@ -26,12 +25,7 @@ export interface AgentActionTarget {
 
 export interface AgentActionPlan {
   planId: string;
-  kind:
-    | "batchModAction"
-    | "conflictOrder"
-    | "modelRemap"
-    | "cleanupExclusions"
-    | "cleanupRestore";
+  kind: "batchModAction" | "conflictOrder" | "modelRemap";
   title: string;
   summary: string;
   stateVersion: string;
@@ -42,37 +36,6 @@ export interface AgentActionPlan {
   destructive: boolean;
 }
 
-export type CleanupRecommendation = "remove" | "review" | "keep";
-
-export interface AgentCleanupReviewItem {
-  candidateId: string;
-  modId: string;
-  modName: string;
-  libraryRelativePath: string;
-  deployRelativePath: string;
-  sizeBytes: number;
-  currentlyDeployed: boolean;
-  recommendation: CleanupRecommendation;
-  reason: string;
-  confidence: number;
-  selectedByDefault: boolean;
-  decisionSource: "localRule" | "acuAi";
-  riskLevel: "low" | "medium" | "high";
-}
-
-export interface AgentCleanupReview {
-  reviewId: string;
-  candidateCount: number;
-  scannedFileCount: number;
-  localKeepCount: number;
-  localRemoveCount: number;
-  aiReviewCount: number;
-  aiGroupCount: number;
-  ruleVersion: number;
-  items: AgentCleanupReviewItem[];
-  message: string;
-}
-
 export interface AgentActionResult {
   planId: string;
   status: "completed" | "partiallyFailed" | "cancelled";
@@ -81,7 +44,6 @@ export interface AgentActionResult {
   succeededCount: number;
   failedCount: number;
   warnings: string[];
-  archiveImport: ModArchiveImportOutcome | null;
 }
 
 export type AgentEventKind =
@@ -91,7 +53,6 @@ export type AgentEventKind =
   | "toolStarted"
   | "toolFinished"
   | "planReady"
-  | "cleanupReviewReady"
   | "knowledgeEvidenceReady"
   | "completed"
   | "failed";
@@ -126,7 +87,6 @@ export interface AgentEvent {
   toolName: string | null;
   message: string | null;
   plan: AgentActionPlan | null;
-  cleanupReview: AgentCleanupReview | null;
   knowledgeEvidence: AgentKnowledgeEvidence[];
 }
 
@@ -180,11 +140,4 @@ export function confirmAgentActionPlan(planId: string): Promise<AgentActionResul
 
 export function cancelAgentActionPlan(planId: string): Promise<AgentActionResult> {
   return invoke<AgentActionResult>("cancel_agent_action_plan", { planId });
-}
-
-export function createAgentCleanupPlan(
-  reviewId: string,
-  candidateIds: string[],
-): Promise<AgentActionPlan> {
-  return invoke<AgentActionPlan>("create_agent_cleanup_plan", { reviewId, candidateIds });
 }

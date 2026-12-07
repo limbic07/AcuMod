@@ -1126,6 +1126,95 @@ fn model_kind_order(model_kind: &str) -> u8 {
     }
 }
 
+/// MOD 库刷新用的轻量武器特效汇总：只依据部署相对路径，不读取文件内容或写入清单。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectRecognitionSummary {
+    pub weapon_effect_file_count: usize,
+    pub local_effect_asset_count: usize,
+    pub local_epv_count: usize,
+    pub global_epv_count: usize,
+    pub evwp_count: usize,
+    pub shared_hit_effect_count: usize,
+    pub critical_effect_count: usize,
+    pub guard_effect_count: usize,
+    pub bounce_effect_count: usize,
+}
+
+/// 根据已导入 MOD 的部署路径重建武器特效汇总；用于库刷新时让识别结果立即可见。
+pub fn summarize_effect_paths<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+) -> EffectRecognitionSummary {
+    let mut summary = EffectRecognitionSummary::default();
+    for path in paths {
+        let extension = effect_file_extension(path);
+        let Some(role) = classify_weapon_effect_role(path, &extension) else {
+            continue;
+        };
+        summary.weapon_effect_file_count += 1;
+        match role {
+            "weaponLocalEffectAsset" => summary.local_effect_asset_count += 1,
+            "weaponLocalEpv" => summary.local_epv_count += 1,
+            "weaponGlobalEpv" => summary.global_epv_count += 1,
+            "weaponEvwp" => summary.evwp_count += 1,
+            "sharedWeaponHitEffect" => summary.shared_hit_effect_count += 1,
+            "sharedWeaponCriticalEffect" => summary.critical_effect_count += 1,
+            "sharedWeaponGuardEffect" => summary.guard_effect_count += 1,
+            "sharedWeaponBounceEffect" => summary.bounce_effect_count += 1,
+            _ => unreachable!("武器特效分类器返回了未知角色：{role}"),
+        }
+    }
+    summary
+}
+
+fn classify_weapon_effect_role(path: &str, extension: &str) -> Option<&'static str> {
+    let normalized = path
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_ascii_lowercase();
+    let parts = normalized.split('/').collect::<Vec<_>>();
+    let parts = parts
+        .strip_prefix(&["nativepc"])
+        .unwrap_or(parts.as_slice());
+
+    if extension == "efx" && parts.starts_with(&["vfx", "efx", "cm", "cm_all"]) {
+        let file_name = parts.last().copied().unwrap_or_default();
+        return Some(if file_name.starts_with("cm_critical_") {
+            "sharedWeaponCriticalEffect"
+        } else if file_name.starts_with("cm_guard_") {
+            "sharedWeaponGuardEffect"
+        } else if file_name.starts_with("cm_kan_") {
+            "sharedWeaponBounceEffect"
+        } else {
+            "sharedWeaponHitEffect"
+        });
+    }
+    if extension == "efx"
+        && parts.len() >= 4
+        && parts[0] == "vfx"
+        && parts[1] == "efx"
+        && matches!(parts[2], "wp" | "wp_tu")
+    {
+        return Some("weaponLocalEffectAsset");
+    }
+    if extension == "epv3" && parts.len() >= 5 && parts[0] == "wp" && parts[3] == "epv" {
+        return Some("weaponLocalEpv");
+    }
+    if extension == "epv3" && parts.len() >= 4 && parts[0] == "wp" && parts[2] == "epv" {
+        return Some("weaponGlobalEpv");
+    }
+    if extension == "evwp" && parts.first() == Some(&"wp") {
+        return Some("weaponEvwp");
+    }
+    None
+}
+
+fn effect_file_extension(path: &str) -> String {
+    path.rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

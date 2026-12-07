@@ -306,9 +306,6 @@ pub(crate) async fn run_turn(
                     if let Some(plan) = result.plan {
                         sender.emit_plan(plan);
                     }
-                    if let Some(review) = result.cleanup_review {
-                        sender.emit_cleanup_review(review);
-                    }
                     knowledge_evidence.extend(result.knowledge_evidence);
                     result.content
                 }

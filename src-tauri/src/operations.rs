@@ -1,5 +1,4 @@
 use std::{
-    env,
     fs::{self, OpenOptions},
     io::Write,
     sync::{
@@ -49,6 +48,14 @@ struct OperationLease {
 }
 
 impl OperationCoordinator {
+    /// 供窗口关闭事件检查当前是否仍有文件写入或部署任务在进行中。
+    pub fn is_busy(&self) -> bool {
+        self.active_operation
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(false)
+    }
+
     fn begin(
         &self,
         app: AppHandle,
@@ -236,13 +243,10 @@ where
 }
 
 fn append_timing_log(kind: &str, title: &str, success: bool, elapsed_millis: u128, message: &str) {
-    let Ok(executable_path) = env::current_exe() else {
+    let Ok(data_root) = crate::services::mod_library::software_data_path() else {
         return;
     };
-    let Some(executable_directory) = executable_path.parent() else {
-        return;
-    };
-    let log_directory = executable_directory.join("AcumodData").join("logs");
+    let log_directory = data_root.join("logs");
     if fs::create_dir_all(&log_directory).is_err() {
         return;
     }

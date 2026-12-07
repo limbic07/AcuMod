@@ -231,16 +231,17 @@ const confirmationRequest = ref<ConfirmationRequest | null>(null);
 const confirmationCancelButton = ref<HTMLButtonElement | null>(null);
 let stopDragListener: (() => void) | undefined;
 let stopOperationProgressListener: (() => void) | undefined;
+let isComponentUnmounted = false;
 let clearOperationStatusTimer: ReturnType<typeof setTimeout> | undefined;
 let resolveConfirmation: ((confirmed: boolean) => void) | undefined;
 const activeOperation = ref<OperationProgress | null>(null);
 
 function userFacingError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message && !/^[A-Za-z]/.test(message.trim())) {
+  const message = (error instanceof Error ? error.message : String(error)).trim();
+  if (message) {
     return message;
   }
-  console.error(message);
+  console.error(error);
   return "操作失败，请检查输入内容、文件权限和游戏目录设置。";
 }
 
@@ -981,6 +982,17 @@ async function loadModLibraryStatus() {
   }
 }
 
+function syncSelectedConflictGroup() {
+  const groups = conflictGroups.value;
+  if (!groups.length) {
+    selectedConflictGroupId.value = "";
+    return;
+  }
+  if (!groups.some((group) => group.groupId === selectedConflictGroupId.value)) {
+    selectedConflictGroupId.value = groups[0].groupId;
+  }
+}
+
 async function refreshModViews() {
   isRefreshingModViews.value = true;
 
@@ -993,6 +1005,7 @@ async function refreshModViews() {
     modLibraryError.value = "";
     categoryError.value = "";
     syncCategoryFilter();
+    syncSelectedConflictGroup();
   } catch (error) {
     modLibraryError.value = userFacingError(error);
   } finally {
@@ -1026,6 +1039,7 @@ async function loadModViewsFromSnapshot(options?: { preserveModOrder?: boolean }
     modLibraryError.value = "";
     categoryError.value = "";
     syncCategoryFilter();
+    syncSelectedConflictGroup();
   } catch (error) {
     modLibraryError.value = userFacingError(error);
   } finally {
@@ -1035,6 +1049,7 @@ async function loadModViewsFromSnapshot(options?: { preserveModOrder?: boolean }
 
 async function handleAgentWorkspaceChanged() {
   await loadModViewsFromSnapshot({ preserveModOrder: true });
+  await loadModLibraryStatus();
 }
 
 async function refreshCurrentWorkspace() {
@@ -1423,9 +1438,7 @@ async function restoreOriginalImportOrder() {
 }
 
 function openConflictManager() {
-  if (!selectedConflictGroupId.value && conflictGroups.value.length) {
-    selectedConflictGroupId.value = conflictGroups.value[0].groupId;
-  }
+  syncSelectedConflictGroup();
 
   conflictActionError.value = "";
   activeView.value = "conflicts";
@@ -2677,6 +2690,10 @@ onMounted(() => {
   void loadModLibraryStatus();
   void listenOperationProgress(updateOperationStatus)
     .then((unlisten) => {
+      if (isComponentUnmounted) {
+        unlisten();
+        return;
+      }
       stopOperationProgressListener = unlisten;
     })
     .catch(() => {
@@ -2700,6 +2717,10 @@ onMounted(() => {
       void handleDroppedPaths(event.payload.paths);
     })
     .then((unlisten) => {
+      if (isComponentUnmounted) {
+        unlisten();
+        return;
+      }
       stopDragListener = unlisten;
     })
     .catch(() => {
@@ -2708,6 +2729,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  isComponentUnmounted = true;
   finishConfirmation(false);
   stopDragListener?.();
   stopOperationProgressListener?.();

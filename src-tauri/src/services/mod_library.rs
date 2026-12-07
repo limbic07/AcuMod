@@ -2432,7 +2432,7 @@ pub fn refresh_mod_workspace_snapshot_with_progress(
         progress,
     )?;
     let mod_index = build_workspace_mod_index(&contexts)?;
-    save_workspace_snapshot(&paths.workspace_snapshot_path, &snapshot, mod_index)?;
+    let snapshot = save_workspace_snapshot(&paths.workspace_snapshot_path, &snapshot, mod_index)?;
     Ok(snapshot)
 }
 
@@ -2482,7 +2482,7 @@ fn save_workspace_snapshot_from_contexts(
     )?;
     let mod_index = build_workspace_mod_index(contexts)?;
     let snapshot_path = workspace_snapshot_path_for_installed_root(installed_root)?;
-    save_workspace_snapshot(&snapshot_path, &snapshot, mod_index)
+    save_workspace_snapshot(&snapshot_path, &snapshot, mod_index).map(|_| ())
 }
 
 fn update_workspace_snapshot_after_import(
@@ -2561,14 +2561,17 @@ fn save_workspace_snapshot(
     path: &Path,
     snapshot: &ModWorkspaceSnapshot,
     mod_index: Vec<WorkspaceModIndexEntry>,
-) -> Result<(), String> {
-    let stored = StoredWorkspaceSnapshot {
+) -> Result<ModWorkspaceSnapshot, String> {
+    let mut stored = StoredWorkspaceSnapshot {
         schema_version: WORKSPACE_SNAPSHOT_SCHEMA_VERSION,
         manifest_schema_version: CURRENT_MOD_MANIFEST_SCHEMA_VERSION,
         snapshot: snapshot.clone(),
         mod_index,
     };
-    save_stored_workspace_snapshot(path, &stored)
+    // 全量重建快照时同样同步计算部分覆盖标记，避免点击“刷新”后丢掉冲突覆盖提示。
+    update_snapshot_partial_override_flags(&mut stored);
+    save_stored_workspace_snapshot(path, &stored)?;
+    Ok(stored.snapshot)
 }
 
 fn save_stored_workspace_snapshot(
@@ -2577,7 +2580,7 @@ fn save_stored_workspace_snapshot(
 ) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&stored)
         .map_err(|error| format!("无法序列化工作区快照：{error}"))?;
-    fs::write(path, json).map_err(|error| format!("无法保存工作区快照 {}：{error}", path.display()))
+    write_text_atomically(path, &json, "工作区快照")
 }
 
 fn build_workspace_mod_index(
@@ -8796,12 +8799,7 @@ fn save_mod_library_order_store(
     }
     let store_json = serde_json::to_string_pretty(store)
         .map_err(|error| format!("Could not serialize MOD library order store: {error}"))?;
-    fs::write(&store_path, store_json).map_err(|error| {
-        format!(
-            "Could not save MOD library order store {}: {error}",
-            store_path.display()
-        )
-    })
+    write_text_atomically(&store_path, &store_json, "MOD 库顺序")
 }
 
 fn installation_mod_library_order(mods: &[InstalledModSummary]) -> Vec<String> {
@@ -9144,8 +9142,11 @@ fn write_text_atomically(path: &Path, contents: &str, label: &str) -> Result<(),
             temporary_path.display()
         )
     })?;
-    fs::rename(&temporary_path, path)
-        .map_err(|error| format!("无法原子替换{label} {}：{error}", path.display()))
+    if let Err(error) = fs::rename(&temporary_path, path) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("无法原子替换{label} {}：{error}", path.display()));
+    }
+    Ok(())
 }
 
 fn source_path_for_installed_file(
@@ -9795,8 +9796,7 @@ fn save_mod_category_store(categories_path: &Path, store: &ModCategoryStore) -> 
     }
     let category_json = serde_json::to_string_pretty(store)
         .map_err(|error| format!("无法序列化分类数据：{error}"))?;
-    fs::write(categories_path, category_json)
-        .map_err(|error| format!("无法写入分类数据 {}：{error}", categories_path.display()))
+    write_text_atomically(categories_path, &category_json, "分类数据")
 }
 
 fn migrate_installed_mod_categories(
@@ -10242,17 +10242,52 @@ fn clear_import_staging(import_staging_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn software_data_path() -> Result<PathBuf, String> {
-    let executable_path = env::current_exe()
-        .map_err(|error| format!("Could not resolve executable path: {error}"))?;
-    let executable_dir = executable_path.parent().ok_or_else(|| {
-        format!(
-            "Could not resolve executable directory from {}.",
-            executable_path.display()
-        )
-    })?;
+/// 解析 AcumodData 目录：优先使用便携目录（exe 同级），若位于 Program Files 等不可写位置则自动回退到 `%LOCALAPPDATA%\Acumod\AcumodData`。
+pub(crate) fn software_data_path() -> Result<PathBuf, String> {
+    static RESOLVED_DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(path) = RESOLVED_DATA_ROOT.get() {
+        return Ok(path.clone());
+    }
 
-    Ok(executable_dir.join("AcumodData"))
+    let executable_path =
+        env::current_exe().map_err(|error| format!("无法定位程序路径：{error}"))?;
+    let executable_dir = executable_path
+        .parent()
+        .ok_or_else(|| format!("无法从 {} 解析程序目录。", executable_path.display()))?;
+    let portable_root = executable_dir.join("AcumodData");
+    if is_directory_writable(&portable_root) {
+        let _ = RESOLVED_DATA_ROOT.set(portable_root.clone());
+        return Ok(portable_root);
+    }
+
+    if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+        let fallback_root = PathBuf::from(local_app_data)
+            .join("Acumod")
+            .join("AcumodData");
+        if is_directory_writable(&fallback_root) {
+            let _ = RESOLVED_DATA_ROOT.set(fallback_root.clone());
+            return Ok(fallback_root);
+        }
+    }
+
+    Err(format!(
+        "无法写入数据目录 {}，请检查目录权限或将 Acumod 放到用户可写目录。",
+        portable_root.display()
+    ))
+}
+
+fn is_directory_writable(directory: &Path) -> bool {
+    if fs::create_dir_all(directory).is_err() {
+        return false;
+    }
+    let probe = directory.join(format!(".acumod-write-probe-{}", std::process::id()));
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 fn remove_mod_from_conflict_orders(installed_root: &Path, mod_id: &str) -> Result<(), String> {

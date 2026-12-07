@@ -1,3 +1,5 @@
+use tauri::Manager;
+
 mod commands;
 mod operations;
 mod services;
@@ -13,6 +15,15 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let coordinator = window.state::<operations::OperationCoordinator>();
+                if coordinator.is_busy() {
+                    // 后台正在复制/删除游戏目录或写 manifest，禁止强行关窗导致半写损坏。
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::agent::cancel_agent_action_plan,
             commands::agent::clear_agent_session,

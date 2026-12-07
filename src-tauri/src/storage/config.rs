@@ -1,7 +1,14 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
+
+static CONFIG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +83,10 @@ pub fn load(app: &tauri::AppHandle) -> Result<AppConfig, String> {
 }
 
 pub fn save(app: &tauri::AppHandle, config: &AppConfig) -> Result<(), String> {
+    let _guard = CONFIG_WRITE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| "配置写入锁不可用，请重启 Acumod 后重试。".to_string())?;
     let config_path = path(app)?;
     let config_dir = config_path
         .parent()
@@ -91,12 +102,25 @@ pub fn save(app: &tauri::AppHandle, config: &AppConfig) -> Result<(), String> {
     let contents = serde_json::to_string_pretty(config)
         .map_err(|error| format!("Could not serialize config: {error}"))?;
 
-    fs::write(&config_path, contents).map_err(|error| {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let temporary_path = config_dir.join(format!(".config.json.{stamp}.tmp"));
+    fs::write(&temporary_path, contents).map_err(|error| {
         format!(
-            "Could not write config file {}: {error}",
-            config_path.display()
+            "Could not write temp config file {}: {error}",
+            temporary_path.display()
         )
-    })
+    })?;
+    if let Err(error) = fs::rename(&temporary_path, &config_path) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!(
+            "Could not replace config file {}: {error}",
+            config_path.display()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

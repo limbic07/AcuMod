@@ -7,8 +7,9 @@ use crate::services::mod_library::{
     ModCategoryBatchUpdateResult, ModCategoryDeleteResult, ModCategoryList, ModConflictMoveResult,
     ModConflictReport, ModDeploymentPlan, ModDeploymentResult, ModDisablePlan, ModImportPreview,
     ModInstallResult, ModLibraryOrderResult, ModLibraryStatus, ModMetadataPatch,
-    ModMetadataUpdateResult, ModRemapApplyResult, ModRemapDetails, ModRemapPlan, ModUninstallPlan,
-    ModUninstallResult, ModWorkspaceSnapshot, RestoreAllPlan, RestoreAllResult,
+    ModMetadataUpdateResult, ModPreset, ModPresetApplyPlan, ModPresetApplyResult,
+    ModRemapApplyResult, ModRemapDetails, ModRemapPlan, ModUninstallPlan, ModUninstallResult,
+    ModWorkspaceSnapshot, RestoreAllPlan, RestoreAllResult,
 };
 use crate::services::mod_state_sync::ModStateSyncResult;
 
@@ -63,6 +64,137 @@ pub async fn refresh_game_mod_states(app: tauri::AppHandle) -> Result<ModStateSy
         "refreshGameModStates",
         "正在检测游戏实际 MOD 状态",
         move |progress| mod_library::refresh_game_mod_states_with_progress(&worker_app, &progress),
+    )
+    .await
+}
+
+/// 列出全部已保存的 MOD 预设。
+#[tauri::command]
+pub fn list_mod_presets(app: tauri::AppHandle) -> Result<Vec<ModPreset>, String> {
+    mod_library::list_mod_presets(&app)
+}
+
+/// 将当前已启用 MOD、冲突优先级和改绑快照保存为新预设。
+#[tauri::command]
+pub async fn create_mod_preset(
+    app: tauri::AppHandle,
+    name: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "createModPreset",
+        "正在保存 MOD 预设",
+        move |_| mod_library::create_mod_preset(&worker_app, name, include_model_remaps),
+    )
+    .await
+}
+
+/// 用当前 MOD 库状态覆盖更新指定预设。
+#[tauri::command]
+pub async fn update_mod_preset_from_current(
+    app: tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPreset, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "updateModPreset",
+        "正在更新 MOD 预设",
+        move |_| {
+            mod_library::update_mod_preset_from_current(
+                &worker_app,
+                preset_id,
+                include_model_remaps,
+            )
+        },
+    )
+    .await
+}
+
+/// 重命名指定 MOD 预设。
+#[tauri::command]
+pub async fn rename_mod_preset(
+    app: tauri::AppHandle,
+    preset_id: String,
+    name: String,
+) -> Result<ModPreset, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "renameModPreset",
+        "正在重命名 MOD 预设",
+        move |_| mod_library::rename_mod_preset(&worker_app, preset_id, name),
+    )
+    .await
+}
+
+/// 切换指定预设的“模型改绑是否跟随预设”开关。
+#[tauri::command]
+pub async fn set_mod_preset_include_remaps(
+    app: tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "setModPresetIncludeRemaps",
+        "正在更新预设改绑设置",
+        move |_| {
+            mod_library::set_mod_preset_include_remaps(&worker_app, preset_id, include_model_remaps)
+        },
+    )
+    .await
+}
+
+/// 删除指定 MOD 预设。
+#[tauri::command]
+pub async fn delete_mod_preset(app: tauri::AppHandle, preset_id: String) -> Result<(), String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "deleteModPreset",
+        "正在删除 MOD 预设",
+        move |_| mod_library::delete_mod_preset(&worker_app, preset_id),
+    )
+    .await
+}
+
+/// 预检应用指定预设所需的差量变更。
+#[tauri::command]
+pub fn preview_apply_mod_preset(
+    app: tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPresetApplyPlan, String> {
+    mod_library::preview_apply_mod_preset(&app, preset_id, include_model_remaps)
+}
+
+/// 差量应用指定 MOD 预设。
+#[tauri::command]
+pub async fn apply_mod_preset(
+    app: tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+    confirm_overwrite: bool,
+) -> Result<ModPresetApplyResult, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "applyModPreset",
+        "正在应用 MOD 预设",
+        move |progress| {
+            mod_library::apply_mod_preset_with_progress(
+                &worker_app,
+                preset_id,
+                include_model_remaps,
+                confirm_overwrite,
+                &progress,
+            )
+        },
     )
     .await
 }

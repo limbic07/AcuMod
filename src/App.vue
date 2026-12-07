@@ -10,6 +10,7 @@ import FloatingAgentPanel from "./components/FloatingAgentPanel.vue";
 import ModCategoryManager from "./components/ModCategoryManager.vue";
 import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
+import ModPresetPopover from "./components/ModPresetPopover.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
 import WindowTitlebar from "./components/WindowTitlebar.vue";
 import {
@@ -41,12 +42,15 @@ import {
   type GameTextLanguage,
 } from "./domain/gameText";
 import {
+  applyModPreset,
   applyModRemap,
   applyConflictOrder,
   batchUpdateMods,
   createModBranchGroup,
   createModCategory,
+  createModPreset,
   deleteModCategory,
+  deleteModPreset,
   disableMod,
   enableMod,
   getModLibraryStatus,
@@ -57,10 +61,12 @@ import {
   installModBranches,
   installModFromFolder,
   importLegacyBoxMods,
+  listModPresets,
   moveConflictParticipant,
   moveModLibraryItems,
   openInstalledModFolder,
   previewApplyConflictOrder,
+  previewApplyModPreset,
   previewEnableMod,
   previewModImport,
   previewModRemap,
@@ -68,14 +74,17 @@ import {
   previewUninstallMod,
   renameModCategory,
   renameModBranchGroup,
+  renameModPreset,
   removeModsFromBranchGroup,
   replaceModLibraryOrder,
   refreshGameModStates,
   restoreAllMods,
   scanLegacyBoxMods,
+  setModPresetIncludeRemaps,
   uninstallMod,
   updateModCategories,
   updateModMetadata,
+  updateModPresetFromCurrent,
   type BatchModAction,
   type InstalledModList,
   type InstalledModSummary,
@@ -88,6 +97,8 @@ import {
   type ModArchiveImportOutcome,
   type ModInstallResult,
   type ModLibraryStatus,
+  type ModPreset,
+  type ModPresetApplyPlan,
   type ModStateSyncResult,
   type ModMetadataPatch,
   type ModRemapDetails,
@@ -220,6 +231,12 @@ const batchArchiveImportSummary = ref("");
 const dragError = ref("");
 const conflictActionError = ref("");
 const isCategoryAction = ref(false);
+const modPresets = ref<ModPreset[]>([]);
+const isPresetAction = ref(false);
+const presetError = ref("");
+const pendingPresetPlan = ref<ModPresetApplyPlan | null>(null);
+const pendingPresetIncludeRemaps = ref(false);
+const isApplyingPreset = ref(false);
 const isCategoryManagerOpen = ref(false);
 const pendingCategoryModIds = ref<string[]>([]);
 const categoryError = ref("");
@@ -721,6 +738,9 @@ const displayedInstalledMods = computed(() => {
     prioritizeBranchGroups.value,
   );
 });
+const enabledModIds = computed(() =>
+  installedMods.value.filter((installedMod) => installedMod.enabled).map((installedMod) => installedMod.id),
+);
 const enabledModCount = computed(
   () => installedMods.value.filter((installedMod) => installedMod.enabled).length,
 );
@@ -2734,11 +2754,164 @@ async function applySelectedConflictOrder() {
   }
 }
 
+async function loadModPresets() {
+  try {
+    modPresets.value = await listModPresets();
+    presetError.value = "";
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  }
+}
+
+async function handleCreatePreset(payload: { name: string; includeModelRemaps: boolean }) {
+  if (isPresetAction.value) return;
+  isPresetAction.value = true;
+  presetError.value = "";
+  try {
+    const created = await createModPreset(payload.name, payload.includeModelRemaps);
+    await loadModPresets();
+    batchOperationSummary.value = `已保存预设「${created.name}」（${created.enabledModIds.length} 个已启用 MOD）。`;
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  } finally {
+    isPresetAction.value = false;
+  }
+}
+
+async function handleOverwritePreset(preset: ModPreset) {
+  if (isPresetAction.value) return;
+  const confirmed = await requestConfirmation({
+    title: "覆盖更新预设",
+    message: `确定用当前已启用的 ${enabledModCount.value} 个 MOD 覆盖预设「${preset.name}」吗？`,
+    confirmLabel: "确认覆盖",
+  });
+  if (!confirmed) return;
+
+  isPresetAction.value = true;
+  presetError.value = "";
+  try {
+    const updated = await updateModPresetFromCurrent(preset.id);
+    await loadModPresets();
+    batchOperationSummary.value = `已更新预设「${updated.name}」（${updated.enabledModIds.length} 个已启用 MOD）。`;
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  } finally {
+    isPresetAction.value = false;
+  }
+}
+
+async function handleRenamePreset(payload: { presetId: string; name: string }) {
+  if (isPresetAction.value) return;
+  isPresetAction.value = true;
+  presetError.value = "";
+  try {
+    const renamed = await renameModPreset(payload.presetId, payload.name);
+    await loadModPresets();
+    batchOperationSummary.value = `已将预设重命名为「${renamed.name}」。`;
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  } finally {
+    isPresetAction.value = false;
+  }
+}
+
+async function handleTogglePresetIncludeRemaps(payload: {
+  presetId: string;
+  includeModelRemaps: boolean;
+}) {
+  if (isPresetAction.value) return;
+  isPresetAction.value = true;
+  presetError.value = "";
+  try {
+    await setModPresetIncludeRemaps(payload.presetId, payload.includeModelRemaps);
+    await loadModPresets();
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  } finally {
+    isPresetAction.value = false;
+  }
+}
+
+async function handleDeletePreset(preset: ModPreset) {
+  if (isPresetAction.value) return;
+  const confirmed = await requestConfirmation({
+    title: "删除 MOD 预设",
+    message: `确定删除预设「${preset.name}」吗？仅删除预设记录，不会卸载或修改任何 MOD。`,
+    confirmLabel: "删除预设",
+    tone: "danger",
+  });
+  if (!confirmed) return;
+
+  isPresetAction.value = true;
+  presetError.value = "";
+  try {
+    await deleteModPreset(preset.id);
+    await loadModPresets();
+    batchOperationSummary.value = `已删除预设「${preset.name}」。`;
+  } catch (error) {
+    presetError.value = userFacingError(error);
+  } finally {
+    isPresetAction.value = false;
+  }
+}
+
+async function openApplyPresetPreview(preset: ModPreset) {
+  if (isPresetAction.value || isApplyingPreset.value) return;
+  presetError.value = "";
+  try {
+    const plan = await previewApplyModPreset(preset.id, preset.includeModelRemaps);
+    pendingPresetIncludeRemaps.value = plan.includeModelRemaps;
+    pendingPresetPlan.value = plan;
+  } catch (error) {
+    deploymentError.value = userFacingError(error);
+  }
+}
+
+async function togglePendingPresetRemaps(event: Event) {
+  const plan = pendingPresetPlan.value;
+  if (!plan || isApplyingPreset.value) return;
+  const nextInclude = (event.target as HTMLInputElement).checked;
+  pendingPresetIncludeRemaps.value = nextInclude;
+  try {
+    pendingPresetPlan.value = await previewApplyModPreset(plan.presetId, nextInclude);
+  } catch (error) {
+    deploymentError.value = userFacingError(error);
+  }
+}
+
+function closePendingPresetDialog() {
+  if (isApplyingPreset.value) return;
+  pendingPresetPlan.value = null;
+}
+
+async function confirmApplyPreset() {
+  const plan = pendingPresetPlan.value;
+  if (!plan || isApplyingPreset.value) return;
+  isApplyingPreset.value = true;
+  deploymentError.value = "";
+  batchOperationSummary.value = "";
+  try {
+    const result = await applyModPreset(
+      plan.presetId,
+      pendingPresetIncludeRemaps.value,
+      true,
+    );
+    pendingPresetPlan.value = null;
+    await refreshModViews();
+    batchOperationSummary.value = result.message;
+  } catch (error) {
+    deploymentError.value = userFacingError(error);
+  } finally {
+    isApplyingPreset.value = false;
+  }
+}
+
 onMounted(() => {
   void loadAppInfo();
   void loadGameStatus();
   void loadGameTextSettings();
   void loadModLibraryStatus();
+  void loadModPresets();
   void listenOperationProgress(updateOperationStatus)
     .then((unlisten) => {
       if (isComponentUnmounted) {
@@ -2837,6 +3010,18 @@ onBeforeUnmount(() => {
             @update-sort-direction="modSortDirection = $event"
             @update-prioritize-branch-groups="prioritizeBranchGroups = $event"
             @apply-sort="applyCurrentSortAsManualOrder"
+          />
+          <ModPresetPopover
+            :presets="modPresets"
+            :current-enabled-mod-ids="enabledModIds"
+            :is-busy="isPresetAction || isApplyingPreset || isOperationInProgress"
+            :error="presetError"
+            @create="handleCreatePreset"
+            @apply="openApplyPresetPreview"
+            @overwrite="handleOverwritePreset"
+            @rename="handleRenamePreset"
+            @toggle-include-remaps="handleTogglePresetIncludeRemaps"
+            @delete="handleDeletePreset"
           />
           <button
             type="button"
@@ -3877,6 +4062,99 @@ onBeforeUnmount(() => {
       </div>
     </section>
   </div>
+  <div
+    v-if="pendingPresetPlan"
+    class="dialog-backdrop"
+    @click.self="closePendingPresetDialog"
+  >
+    <section
+      class="confirm-dialog preset-apply-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="preset-apply-title"
+    >
+      <div class="remap-dialog-heading">
+        <div>
+          <h2 id="preset-apply-title">应用预设：{{ pendingPresetPlan.presetName }}</h2>
+          <p>{{ pendingPresetPlan.message }}</p>
+        </div>
+        <button
+          type="button"
+          class="dialog-close-button"
+          :disabled="isApplyingPreset"
+          aria-label="关闭"
+          @click="closePendingPresetDialog"
+        >
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+
+      <label class="preset-confirm-remap-toggle">
+        <input
+          type="checkbox"
+          :checked="pendingPresetIncludeRemaps"
+          :disabled="isApplyingPreset"
+          @change="togglePendingPresetRemaps"
+        />
+        <span>本次切换同步模型改绑配置（默认仅切换启用状态与冲突顺序）</span>
+      </label>
+
+      <div class="preset-plan-summary">
+        <span>禁用 {{ pendingPresetPlan.toDisableCount }} 个</span>
+        <span>启用 {{ pendingPresetPlan.toEnableCount }} 个</span>
+        <span v-if="pendingPresetPlan.includeModelRemaps">
+          同步改绑 {{ pendingPresetPlan.toRemapCount }} 个
+        </span>
+        <span>保持不变 {{ pendingPresetPlan.unchangedEnabledCount }} 个</span>
+      </div>
+
+      <details v-if="pendingPresetPlan.toDisableNames.length" class="preset-plan-list">
+        <summary>将禁用的 MOD（{{ pendingPresetPlan.toDisableNames.length }}）</summary>
+        <ul>
+          <li v-for="name in pendingPresetPlan.toDisableNames" :key="name">{{ name }}</li>
+        </ul>
+      </details>
+
+      <details v-if="pendingPresetPlan.toEnableNames.length" class="preset-plan-list">
+        <summary>将启用的 MOD（{{ pendingPresetPlan.toEnableNames.length }}）</summary>
+        <ul>
+          <li v-for="name in pendingPresetPlan.toEnableNames" :key="name">{{ name }}</li>
+        </ul>
+      </details>
+
+      <details v-if="pendingPresetPlan.toRemapNames.length" class="preset-plan-list">
+        <summary>将同步改绑的 MOD（{{ pendingPresetPlan.toRemapNames.length }}）</summary>
+        <ul>
+          <li v-for="name in pendingPresetPlan.toRemapNames" :key="name">{{ name }}</li>
+        </ul>
+      </details>
+
+      <ul v-if="pendingPresetPlan.warnings.length" class="compact-list remap-warnings">
+        <li v-for="warning in pendingPresetPlan.warnings" :key="warning">
+          <span>{{ warning }}</span>
+        </li>
+      </ul>
+
+      <div class="section-actions">
+        <button
+          type="button"
+          class="secondary-button"
+          :disabled="isApplyingPreset"
+          @click="closePendingPresetDialog"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          :disabled="isApplyingPreset"
+          @click="confirmApplyPreset"
+        >
+          {{ isApplyingPreset ? "切换中..." : "确认切换" }}
+        </button>
+      </div>
+    </section>
+  </div>
+
   <p v-if="dragError" class="drag-error">{{ dragError }}</p>
 </template>
 
@@ -5656,6 +5934,67 @@ button.danger:hover:not(:disabled) {
   color: #87452f;
   background: #f7e8df;
   font-weight: 700;
+}
+
+.preset-apply-dialog {
+  width: min(560px, calc(100vw - 40px));
+}
+
+.preset-confirm-remap-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-text-soft);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.preset-confirm-remap-toggle input {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+.preset-plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preset-plan-summary span {
+  padding: 4px 9px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  color: var(--ui-text-soft);
+  background: var(--ui-surface-raised);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.preset-plan-list {
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface-raised);
+  font-size: 0.78rem;
+}
+
+.preset-plan-list summary {
+  cursor: pointer;
+  color: var(--ui-text);
+  font-weight: 650;
+}
+
+.preset-plan-list ul {
+  display: grid;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--ui-muted);
 }
 
 @media (max-width: 760px) {

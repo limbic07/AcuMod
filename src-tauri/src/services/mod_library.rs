@@ -9278,6 +9278,755 @@ fn remove_mod_from_conflict_orders(installed_root: &Path, mod_id: &str) -> Resul
     Ok(())
 }
 
+// ============================================================================
+// MOD 预设（Mod Presets）：轻量快照 + 差量切换 + 可选模型改绑跟随
+// ============================================================================
+
+const MOD_PRESET_STORE_SCHEMA_VERSION: u32 = 1;
+const MOD_PRESET_NAME_LIMIT: usize = 60;
+
+/// 单个 MOD 预设记录，存储在 `AcumodData/mods/presets.json`。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModPreset {
+    pub id: String,
+    pub name: String,
+    pub enabled_mod_ids: Vec<String>,
+    #[serde(default)]
+    pub conflict_orders: BTreeMap<String, Vec<String>>,
+    /// 默认 false：应用预设时不改动各 MOD 的模型改绑；开启后按 `mod_remaps` 同步改绑配置。
+    #[serde(default)]
+    pub include_model_remaps: bool,
+    /// 已启用 MOD 的模型改绑快照，供开启“改绑跟随预设”时恢复不同预设下的改绑目标。
+    #[serde(default)]
+    pub mod_remaps: BTreeMap<String, Vec<ModelRemapSelection>>,
+    pub created_at_unix_seconds: u64,
+    pub updated_at_unix_seconds: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModPresetStore {
+    #[serde(default = "default_mod_preset_store_schema_version")]
+    schema_version: u32,
+    #[serde(default)]
+    presets: Vec<ModPreset>,
+}
+
+fn default_mod_preset_store_schema_version() -> u32 {
+    MOD_PRESET_STORE_SCHEMA_VERSION
+}
+
+/// 预设差量切换的预检计划，供前端展示确认框。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModPresetApplyPlan {
+    pub preset_id: String,
+    pub preset_name: String,
+    pub include_model_remaps: bool,
+    pub to_enable_count: usize,
+    pub to_disable_count: usize,
+    pub to_remap_count: usize,
+    pub unchanged_enabled_count: usize,
+    pub missing_mod_count: usize,
+    pub to_enable_names: Vec<String>,
+    pub to_disable_names: Vec<String>,
+    pub to_remap_names: Vec<String>,
+    pub missing_mod_ids: Vec<String>,
+    pub untracked_overwrite_count: usize,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// 预设差量切换执行结果。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModPresetApplyResult {
+    pub preset_id: String,
+    pub preset_name: String,
+    pub include_model_remaps: bool,
+    pub enabled_count: usize,
+    pub disabled_count: usize,
+    pub remapped_count: usize,
+    pub unchanged_enabled_count: usize,
+    pub skipped_missing_count: usize,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+fn mod_preset_store_path(mods_root: &Path) -> PathBuf {
+    mods_root.join("presets.json")
+}
+
+fn read_mod_preset_store(mods_root: &Path) -> Result<ModPresetStore, String> {
+    let store_path = mod_preset_store_path(mods_root);
+    if !store_path.exists() {
+        return Ok(ModPresetStore {
+            schema_version: MOD_PRESET_STORE_SCHEMA_VERSION,
+            presets: Vec::new(),
+        });
+    }
+    let json = fs::read_to_string(&store_path)
+        .map_err(|error| format!("无法读取 MOD 预设文件 {}：{error}", store_path.display()))?;
+    serde_json::from_str::<ModPresetStore>(&json)
+        .map_err(|error| format!("无法解析 MOD 预设文件 {}：{error}", store_path.display()))
+}
+
+fn save_mod_preset_store(mods_root: &Path, store: &ModPresetStore) -> Result<(), String> {
+    let store_path = mod_preset_store_path(mods_root);
+    let json = serde_json::to_string_pretty(store)
+        .map_err(|error| format!("无法序列化 MOD 预设文件：{error}"))?;
+    write_text_atomically(&store_path, &json, "MOD 预设文件")
+}
+
+fn normalize_preset_name(raw_name: &str) -> Result<String, String> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty() {
+        return Err("预设名称不能为空。".to_string());
+    }
+    if trimmed.chars().count() > MOD_PRESET_NAME_LIMIT {
+        return Err(format!("预设名称不能超过 {MOD_PRESET_NAME_LIMIT} 个字符。"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalized_remap_selections(selections: &[ModelRemapSelection]) -> Vec<ModelRemapSelection> {
+    let mut normalized = selections.to_vec();
+    normalized.sort_by(|left, right| {
+        left.group_key
+            .cmp(&right.group_key)
+            .then_with(|| left.target_id.cmp(&right.target_id))
+    });
+    normalized
+}
+
+fn capture_current_preset_state(
+    installed_root: &Path,
+) -> Result<
+    (
+        Vec<String>,
+        BTreeMap<String, Vec<String>>,
+        BTreeMap<String, Vec<ModelRemapSelection>>,
+    ),
+    String,
+> {
+    let contexts = load_all_installed_manifests(installed_root)?;
+    let mut enabled_mod_ids = Vec::new();
+    let mut mod_remaps = BTreeMap::new();
+    for context in &contexts {
+        if context.manifest.enabled {
+            enabled_mod_ids.push(context.manifest.id.clone());
+            if !context.manifest.model_remaps.is_empty() {
+                mod_remaps.insert(
+                    context.manifest.id.clone(),
+                    normalized_remap_selections(&context.manifest.model_remaps),
+                );
+            }
+        }
+    }
+    enabled_mod_ids.sort();
+
+    let conflict_store = read_conflict_order_store(installed_root)?;
+    let conflict_orders = conflict_store
+        .orders
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    Ok((enabled_mod_ids, conflict_orders, mod_remaps))
+}
+
+fn next_preset_id(existing: &[ModPreset], now: u64) -> String {
+    let base = format!("preset-{now}");
+    if !existing.iter().any(|preset| preset.id == base) {
+        return base;
+    }
+    for suffix in 2..=9999 {
+        let candidate = format!("{base}-{suffix}");
+        if !existing.iter().any(|preset| preset.id == candidate) {
+            return candidate;
+        }
+    }
+    format!("{base}-extra")
+}
+
+/// 列出全部已保存的 MOD 预设。
+pub fn list_mod_presets(app: &tauri::AppHandle) -> Result<Vec<ModPreset>, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    list_mod_presets_from(&paths.mods_path)
+}
+
+fn list_mod_presets_from(mods_root: &Path) -> Result<Vec<ModPreset>, String> {
+    Ok(read_mod_preset_store(mods_root)?.presets)
+}
+
+/// 从当前已启用 MOD、冲突优先级和改绑快照创建新预设。
+pub fn create_mod_preset(
+    app: &tauri::AppHandle,
+    name: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    create_mod_preset_from(&paths, name, include_model_remaps)
+}
+
+fn create_mod_preset_from(
+    paths: &LibraryPaths,
+    raw_name: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let name = normalize_preset_name(&raw_name)?;
+    let mut store = read_mod_preset_store(&paths.mods_path)?;
+    if store
+        .presets
+        .iter()
+        .any(|preset| preset.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(format!("预设「{name}」已存在，请换一个名称。"));
+    }
+
+    let now = unix_seconds_now()?;
+    let (enabled_mod_ids, conflict_orders, mod_remaps) =
+        capture_current_preset_state(&paths.installed_path)?;
+    let preset = ModPreset {
+        id: next_preset_id(&store.presets, now),
+        name,
+        enabled_mod_ids,
+        conflict_orders,
+        include_model_remaps,
+        mod_remaps,
+        created_at_unix_seconds: now,
+        updated_at_unix_seconds: now,
+    };
+    store.presets.insert(0, preset.clone());
+    save_mod_preset_store(&paths.mods_path, &store)?;
+    Ok(preset)
+}
+
+/// 用当前 MOD 库的已启用状态、冲突顺序与改绑快照覆盖更新指定预设。
+pub fn update_mod_preset_from_current(
+    app: &tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPreset, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    update_mod_preset_from_current_in(&paths, preset_id, include_model_remaps)
+}
+
+fn update_mod_preset_from_current_in(
+    paths: &LibraryPaths,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPreset, String> {
+    let mut store = read_mod_preset_store(&paths.mods_path)?;
+    let Some(preset) = store.presets.iter_mut().find(|item| item.id == preset_id) else {
+        return Err("找不到要更新的预设。".to_string());
+    };
+    let (enabled_mod_ids, conflict_orders, mod_remaps) =
+        capture_current_preset_state(&paths.installed_path)?;
+    preset.enabled_mod_ids = enabled_mod_ids;
+    preset.conflict_orders = conflict_orders;
+    preset.mod_remaps = mod_remaps;
+    if let Some(flag) = include_model_remaps {
+        preset.include_model_remaps = flag;
+    }
+    preset.updated_at_unix_seconds = unix_seconds_now()?;
+    let updated = preset.clone();
+    save_mod_preset_store(&paths.mods_path, &store)?;
+    Ok(updated)
+}
+
+/// 重命名指定预设。
+pub fn rename_mod_preset(
+    app: &tauri::AppHandle,
+    preset_id: String,
+    name: String,
+) -> Result<ModPreset, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    rename_mod_preset_in(&paths.mods_path, preset_id, name)
+}
+
+fn rename_mod_preset_in(
+    mods_root: &Path,
+    preset_id: String,
+    raw_name: String,
+) -> Result<ModPreset, String> {
+    let name = normalize_preset_name(&raw_name)?;
+    let mut store = read_mod_preset_store(mods_root)?;
+    if store
+        .presets
+        .iter()
+        .any(|preset| preset.id != preset_id && preset.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(format!("预设「{name}」已存在，请换一个名称。"));
+    }
+    let Some(preset) = store.presets.iter_mut().find(|item| item.id == preset_id) else {
+        return Err("找不到要重命名的预设。".to_string());
+    };
+    preset.name = name;
+    preset.updated_at_unix_seconds = unix_seconds_now()?;
+    let updated = preset.clone();
+    save_mod_preset_store(mods_root, &store)?;
+    Ok(updated)
+}
+
+/// 切换指定预设的“模型改绑是否跟随预设”开关。
+pub fn set_mod_preset_include_remaps(
+    app: &tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    set_mod_preset_include_remaps_in(&paths.mods_path, preset_id, include_model_remaps)
+}
+
+fn set_mod_preset_include_remaps_in(
+    mods_root: &Path,
+    preset_id: String,
+    include_model_remaps: bool,
+) -> Result<ModPreset, String> {
+    let mut store = read_mod_preset_store(mods_root)?;
+    let Some(preset) = store.presets.iter_mut().find(|item| item.id == preset_id) else {
+        return Err("找不到要修改的预设。".to_string());
+    };
+    preset.include_model_remaps = include_model_remaps;
+    preset.updated_at_unix_seconds = unix_seconds_now()?;
+    let updated = preset.clone();
+    save_mod_preset_store(mods_root, &store)?;
+    Ok(updated)
+}
+
+/// 删除指定预设（仅删除预设记录，不影响任何 MOD 文件或启用状态）。
+pub fn delete_mod_preset(app: &tauri::AppHandle, preset_id: String) -> Result<(), String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    delete_mod_preset_in(&paths.mods_path, preset_id)
+}
+
+fn delete_mod_preset_in(mods_root: &Path, preset_id: String) -> Result<(), String> {
+    let mut store = read_mod_preset_store(mods_root)?;
+    let before = store.presets.len();
+    store.presets.retain(|item| item.id != preset_id);
+    if store.presets.len() == before {
+        return Err("找不到要删除的预设。".to_string());
+    }
+    save_mod_preset_store(mods_root, &store)
+}
+
+/// 预检应用指定预设所需的差量操作（禁用、启用、重部署改绑、缺失 MOD 与未追踪覆盖提示）。
+pub fn preview_apply_mod_preset(
+    app: &tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPresetApplyPlan, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    let game_root = resolve_game_root(app)?;
+    preview_apply_mod_preset_from(&paths, &game_root, &preset_id, include_model_remaps)
+}
+
+fn preview_apply_mod_preset_from(
+    paths: &LibraryPaths,
+    game_root: &Path,
+    preset_id: &str,
+    include_model_remaps: Option<bool>,
+) -> Result<ModPresetApplyPlan, String> {
+    let store = read_mod_preset_store(&paths.mods_path)?;
+    let preset = store
+        .presets
+        .into_iter()
+        .find(|item| item.id == preset_id)
+        .ok_or_else(|| "找不到指定的 MOD 预设。".to_string())?;
+    let effective_include_remaps = include_model_remaps.unwrap_or(preset.include_model_remaps);
+
+    let contexts = load_all_installed_manifests(&paths.installed_path)?;
+    let context_map = contexts
+        .iter()
+        .map(|ctx| (ctx.manifest.id.as_str(), ctx))
+        .collect::<HashMap<_, _>>();
+    let target_enabled_set = preset
+        .enabled_mod_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+
+    let mut to_disable_names = Vec::new();
+    let mut to_enable_ids = Vec::new();
+    let mut to_enable_names = Vec::new();
+    let mut to_remap_names = Vec::new();
+    let mut unchanged_enabled_count = 0usize;
+    let mut missing_mod_ids = Vec::new();
+
+    for context in &contexts {
+        let mod_id = context.manifest.id.as_str();
+        let display_name = manifest_display_name(&context.manifest);
+        if context.manifest.enabled && !target_enabled_set.contains(mod_id) {
+            to_disable_names.push(display_name);
+        } else if context.manifest.enabled && target_enabled_set.contains(mod_id) {
+            if effective_include_remaps {
+                let target_remaps = preset
+                    .mod_remaps
+                    .get(mod_id)
+                    .map(|items| normalized_remap_selections(items))
+                    .unwrap_or_default();
+                let current_remaps = normalized_remap_selections(&context.manifest.model_remaps);
+                if target_remaps != current_remaps {
+                    to_remap_names.push(display_name);
+                } else {
+                    unchanged_enabled_count += 1;
+                }
+            } else {
+                unchanged_enabled_count += 1;
+            }
+        }
+    }
+
+    for mod_id in &preset.enabled_mod_ids {
+        match context_map.get(mod_id.as_str()) {
+            Some(context) if !context.manifest.enabled => {
+                to_enable_ids.push(mod_id.clone());
+                to_enable_names.push(manifest_display_name(&context.manifest));
+            }
+            Some(_) => {}
+            None => missing_mod_ids.push(mod_id.clone()),
+        }
+    }
+
+    let mut untracked_overwrite_count = 0usize;
+    let mut warnings = Vec::new();
+    for mod_id in &to_enable_ids {
+        if let Ok(plan) = preview_enable_mod_from(&paths.installed_path, game_root, mod_id) {
+            let untracked = plan
+                .files
+                .iter()
+                .filter(|file| {
+                    file.target_exists
+                        && !file.target_managed_by_current_mod
+                        && !file.target_managed_by_other_mod
+                })
+                .count();
+            untracked_overwrite_count += untracked;
+        }
+    }
+    if !missing_mod_ids.is_empty() {
+        warnings.push(format!(
+            "预设中有 {} 个 MOD 已从本地库卸载，切换时将自动跳过。",
+            missing_mod_ids.len()
+        ));
+    }
+    if untracked_overwrite_count > 0 {
+        warnings.push(format!(
+            "待启用 MOD 将覆盖游戏目录中 {untracked_overwrite_count} 个未由 Acumod 管理的既有文件。"
+        ));
+    }
+
+    let message =
+        if to_enable_names.is_empty() && to_disable_names.is_empty() && to_remap_names.is_empty() {
+            format!(
+                "当前已启用 MOD 与预设「{}」一致，无需增减部署。",
+                preset.name
+            )
+        } else {
+            format!(
+                "应用预设「{}」：将禁用 {} 个、启用 {} 个{}，{} 个保持不变。",
+                preset.name,
+                to_disable_names.len(),
+                to_enable_names.len(),
+                if to_remap_names.is_empty() {
+                    String::new()
+                } else {
+                    format!("、同步改绑 {} 个", to_remap_names.len())
+                },
+                unchanged_enabled_count
+            )
+        };
+
+    Ok(ModPresetApplyPlan {
+        preset_id: preset.id,
+        preset_name: preset.name,
+        include_model_remaps: effective_include_remaps,
+        to_enable_count: to_enable_names.len(),
+        to_disable_count: to_disable_names.len(),
+        to_remap_count: to_remap_names.len(),
+        unchanged_enabled_count,
+        missing_mod_count: missing_mod_ids.len(),
+        to_enable_names,
+        to_disable_names,
+        to_remap_names,
+        missing_mod_ids,
+        untracked_overwrite_count,
+        warnings,
+        message,
+    })
+}
+
+/// 差量应用指定 MOD 预设：只禁用/启用差集，按开关可选同步模型改绑，并恢复预设冲突优先级。
+pub fn apply_mod_preset_with_progress(
+    app: &tauri::AppHandle,
+    preset_id: String,
+    include_model_remaps: Option<bool>,
+    confirm_overwrite: bool,
+    progress: &OperationReporter,
+) -> Result<ModPresetApplyResult, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    let game_root = resolve_game_root(app)?;
+    apply_mod_preset_from_with_progress(
+        &paths,
+        &game_root,
+        &preset_id,
+        include_model_remaps,
+        confirm_overwrite,
+        progress,
+    )
+}
+
+fn apply_mod_preset_from_with_progress(
+    paths: &LibraryPaths,
+    game_root: &Path,
+    preset_id: &str,
+    include_model_remaps: Option<bool>,
+    confirm_overwrite: bool,
+    progress: &OperationReporter,
+) -> Result<ModPresetApplyResult, String> {
+    let store = read_mod_preset_store(&paths.mods_path)?;
+    let preset = store
+        .presets
+        .into_iter()
+        .find(|item| item.id == preset_id)
+        .ok_or_else(|| "找不到指定的 MOD 预设。".to_string())?;
+    let effective_include_remaps = include_model_remaps.unwrap_or(preset.include_model_remaps);
+
+    let contexts = load_all_installed_manifests(&paths.installed_path)?;
+    let context_map = contexts
+        .iter()
+        .map(|ctx| (ctx.manifest.id.as_str(), ctx))
+        .collect::<HashMap<_, _>>();
+    let target_enabled_set = preset
+        .enabled_mod_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+
+    let mut to_disable_ids = Vec::new();
+    let mut to_remap_enabled_ids = Vec::new();
+    let mut to_enable_ids = Vec::new();
+    let mut unchanged_enabled_count = 0usize;
+    let mut skipped_missing_count = 0usize;
+
+    for context in &contexts {
+        let mod_id = context.manifest.id.as_str();
+        if context.manifest.enabled && !target_enabled_set.contains(mod_id) {
+            to_disable_ids.push(context.manifest.id.clone());
+        } else if context.manifest.enabled && target_enabled_set.contains(mod_id) {
+            if effective_include_remaps {
+                let target_remaps = preset
+                    .mod_remaps
+                    .get(mod_id)
+                    .map(|items| normalized_remap_selections(items))
+                    .unwrap_or_default();
+                let current_remaps = normalized_remap_selections(&context.manifest.model_remaps);
+                if target_remaps != current_remaps {
+                    to_remap_enabled_ids.push(context.manifest.id.clone());
+                } else {
+                    unchanged_enabled_count += 1;
+                }
+            } else {
+                unchanged_enabled_count += 1;
+            }
+        }
+    }
+
+    for mod_id in &preset.enabled_mod_ids {
+        match context_map.get(mod_id.as_str()) {
+            Some(context) if !context.manifest.enabled => to_enable_ids.push(mod_id.clone()),
+            Some(_) => {}
+            None => skipped_missing_count += 1,
+        }
+    }
+
+    let total_steps = to_disable_ids.len() + to_remap_enabled_ids.len() * 2 + to_enable_ids.len();
+    let mut completed_steps = 0usize;
+    let mut warnings = Vec::new();
+    let mut changed_mod_ids = Vec::new();
+
+    // 1. 禁用不在目标预设中的已启用 MOD
+    for mod_id in &to_disable_ids {
+        let name = context_map
+            .get(mod_id.as_str())
+            .map(|ctx| manifest_display_name(&ctx.manifest))
+            .unwrap_or_else(|| mod_id.clone());
+        progress.report(
+            "正在禁用多余 MOD",
+            completed_steps,
+            Some(total_steps),
+            Some(name),
+        );
+        let result = disable_mod_from_with_progress(
+            &paths.installed_path,
+            game_root,
+            mod_id,
+            &OperationReporter::default(),
+        )?;
+        warnings.extend(result.warnings);
+        changed_mod_ids.push(mod_id.clone());
+        completed_steps += 1;
+    }
+
+    // 2. 若开启改绑跟随，先禁用改绑已变化的已启用 MOD，写入目标改绑快照
+    let mut remapped_count = 0usize;
+    if effective_include_remaps {
+        for mod_id in &to_remap_enabled_ids {
+            let name = context_map
+                .get(mod_id.as_str())
+                .map(|ctx| manifest_display_name(&ctx.manifest))
+                .unwrap_or_else(|| mod_id.clone());
+            progress.report(
+                "正在切换模型改绑",
+                completed_steps,
+                Some(total_steps),
+                Some(name),
+            );
+            let result = disable_mod_from_with_progress(
+                &paths.installed_path,
+                game_root,
+                mod_id,
+                &OperationReporter::default(),
+            )?;
+            warnings.extend(result.warnings);
+            completed_steps += 1;
+
+            let mut context = load_installed_manifest(&paths.installed_path, mod_id)?;
+            context.manifest.model_remaps = preset
+                .mod_remaps
+                .get(mod_id)
+                .map(|items| normalized_remap_selections(items))
+                .unwrap_or_default();
+            save_manifest(&context.manifest_path, &context.manifest)?;
+            changed_mod_ids.push(mod_id.clone());
+            remapped_count += 1;
+        }
+
+        for mod_id in &to_enable_ids {
+            let mut context = load_installed_manifest(&paths.installed_path, mod_id)?;
+            let target_remaps = preset
+                .mod_remaps
+                .get(mod_id)
+                .map(|items| normalized_remap_selections(items))
+                .unwrap_or_default();
+            if normalized_remap_selections(&context.manifest.model_remaps) != target_remaps {
+                context.manifest.model_remaps = target_remaps;
+                save_manifest(&context.manifest_path, &context.manifest)?;
+                changed_mod_ids.push(mod_id.clone());
+                remapped_count += 1;
+            }
+        }
+    }
+
+    // 3. 启用新增 MOD 与需要按新改绑重新部署的 MOD
+    for mod_id in to_enable_ids.iter().chain(to_remap_enabled_ids.iter()) {
+        let name = context_map
+            .get(mod_id.as_str())
+            .map(|ctx| manifest_display_name(&ctx.manifest))
+            .unwrap_or_else(|| mod_id.clone());
+        progress.report(
+            "正在启用预设 MOD",
+            completed_steps,
+            Some(total_steps),
+            Some(name),
+        );
+        let result = enable_mod_from_with_progress(
+            &paths.installed_path,
+            game_root,
+            mod_id,
+            confirm_overwrite,
+            &OperationReporter::default(),
+        )?;
+        warnings.extend(result.warnings);
+        changed_mod_ids.push(mod_id.clone());
+        completed_steps += 1;
+    }
+
+    // 4. 恢复预设记录的冲突优先级，并对当前生效的冲突组重新协调覆盖文件
+    if !preset.conflict_orders.is_empty() {
+        progress.report(
+            "正在同步冲突优先级",
+            completed_steps,
+            Some(total_steps),
+            None,
+        );
+        let mut conflict_store = read_conflict_order_store(&paths.installed_path)?;
+        for (group_id, order) in &preset.conflict_orders {
+            conflict_store
+                .orders
+                .insert(group_id.clone(), order.clone());
+        }
+        save_conflict_order_store(&paths.installed_path, &conflict_store)?;
+
+        if !changed_mod_ids.is_empty() {
+            let _ = update_workspace_snapshot_after_mod_changes(paths, &changed_mod_ids, &[]);
+        }
+        if let Ok(report) = get_mod_conflict_report_from(&paths.installed_path) {
+            for group in report.groups {
+                if preset.conflict_orders.contains_key(&group.group_id)
+                    && group.enabled_participant_count > 1
+                {
+                    if let Ok(applied) = apply_conflict_order_from_with_progress(
+                        &paths.installed_path,
+                        game_root,
+                        &group.group_id,
+                        confirm_overwrite,
+                        &OperationReporter::default(),
+                    ) {
+                        warnings.extend(applied.warnings);
+                    }
+                }
+            }
+        }
+    }
+
+    if !changed_mod_ids.is_empty() {
+        if let Err(error) =
+            update_workspace_snapshot_after_mod_changes(paths, &changed_mod_ids, &[])
+        {
+            warnings.push(format!("工作区快照更新失败，请手动刷新：{error}"));
+        }
+    }
+
+    if skipped_missing_count > 0 {
+        warnings.push(format!("已自动跳过 {skipped_missing_count} 个已卸载 MOD。"));
+    }
+
+    let message = format!(
+        "已切换到预设「{}」：禁用 {} 个，启用 {} 个{}，保持 {} 个不变。",
+        preset.name,
+        to_disable_ids.len(),
+        to_enable_ids.len(),
+        if remapped_count > 0 {
+            format!("，同步改绑 {remapped_count} 个")
+        } else {
+            String::new()
+        },
+        unchanged_enabled_count
+    );
+
+    Ok(ModPresetApplyResult {
+        preset_id: preset.id,
+        preset_name: preset.name,
+        include_model_remaps: effective_include_remaps,
+        enabled_count: to_enable_ids.len(),
+        disabled_count: to_disable_ids.len(),
+        remapped_count,
+        unchanged_enabled_count,
+        skipped_missing_count,
+        warnings,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -9289,25 +10038,27 @@ mod tests {
     };
 
     use super::{
-        apply_conflict_order_from, apply_mod_remap_from, armor_set_label,
-        build_mod_conflict_report_from_workspace_index, build_workspace_mod_index,
+        apply_conflict_order_from, apply_mod_preset_from_with_progress, apply_mod_remap_from,
+        armor_set_label, build_mod_conflict_report_from_workspace_index, build_workspace_mod_index,
         clear_import_staging, collect_nested_archives, copy_import_source_directory,
-        create_mod_branch_group_from, disable_mod_from, effective_installed_files_for_context,
-        enable_mod_from, find_installed_mod_by_content_with_options, get_mod_conflict_report_from,
+        create_mod_branch_group_from, create_mod_preset_from, delete_mod_preset_in,
+        disable_mod_from, effective_installed_files_for_context, enable_mod_from,
+        find_installed_mod_by_content_with_options, get_mod_conflict_report_from,
         install_mod_from_candidate_into, install_mod_from_folder_into,
         install_mod_from_folder_into_with_options_and_progress, installed_mod_content_path,
-        installed_mod_list_from_contexts, list_installed_mods_from, load_all_installed_manifests,
-        load_installed_manifest, load_normalized_mod_branch_groups,
+        installed_mod_list_from_contexts, list_installed_mods_from, list_mod_presets_from,
+        load_all_installed_manifests, load_installed_manifest, load_normalized_mod_branch_groups,
         load_or_initialize_mod_category_store_for_installed_root, move_conflict_participant_from,
-        move_mod_library_item_from, move_mod_library_items_from, preview_disable_mod_from,
-        preview_enable_mod_from, preview_mod_import, preview_mod_remap_from,
-        preview_restore_all_mods_from, preview_uninstall_mod_from, read_conflict_order_store,
-        read_mod_library_order_store, remove_category_from_manifests,
-        remove_mod_from_conflict_orders, replace_mod_library_order_from, restore_all_mods_from,
-        restore_mod_library_import_order_from, save_manifest, save_mod_category_store,
-        source_path_for_installed_file, uninstall_mod_from, validate_archive_path,
-        ModCategoryStore, ModDeploymentExclusion, ModLibraryOrderStore, StoredModCategory,
-        MOD_CATEGORY_STORE_SCHEMA_VERSION,
+        move_mod_library_item_from, move_mod_library_items_from, preview_apply_mod_preset_from,
+        preview_disable_mod_from, preview_enable_mod_from, preview_mod_import,
+        preview_mod_remap_from, preview_restore_all_mods_from, preview_uninstall_mod_from,
+        read_conflict_order_store, read_mod_library_order_store, remove_category_from_manifests,
+        remove_mod_from_conflict_orders, rename_mod_preset_in, replace_mod_library_order_from,
+        restore_all_mods_from, restore_mod_library_import_order_from, save_manifest,
+        save_mod_category_store, set_mod_preset_include_remaps_in, source_path_for_installed_file,
+        uninstall_mod_from, update_mod_preset_from_current_in, validate_archive_path, LibraryPaths,
+        ModCategoryStore, ModDeploymentExclusion, ModLibraryOrderStore, ModelRemapSelection,
+        StoredModCategory, MOD_CATEGORY_STORE_SCHEMA_VERSION,
     };
     use crate::operations::OperationReporter;
 
@@ -11599,5 +12350,174 @@ mod tests {
         {
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    #[test]
+    fn mod_preset_crud_and_diff_apply_preserves_shared_mods() {
+        let root = temp_root("mod_preset_diff");
+        let paths = LibraryPaths {
+            software_data_path: root.clone(),
+            mods_path: root.join("mods"),
+            installed_path: root.join("mods").join("installed"),
+            staging_path: root.join("mods").join("staging"),
+            import_staging_path: root.join("mods").join("staging").join("imports"),
+            categories_path: root.join("mods").join("categories.json"),
+            workspace_snapshot_path: root.join("mods").join("workspace-snapshot.json"),
+        };
+        let game_root = root.join("game");
+        fs::create_dir_all(&paths.installed_path).unwrap();
+        fs::create_dir_all(&game_root).unwrap();
+
+        let src_a = root.join("src_a");
+        let src_b = root.join("src_b");
+        let src_c = root.join("src_c");
+        write_file(&src_a.join("nativePC/wp/a.mod3"));
+        write_file(&src_b.join("nativePC/wp/b.mod3"));
+        write_file(&src_c.join("nativePC/wp/c.mod3"));
+
+        let mod_a =
+            install_mod_from_folder_into(root_to_string(&src_a), false, &paths.installed_path)
+                .unwrap();
+        let mod_b =
+            install_mod_from_folder_into(root_to_string(&src_b), false, &paths.installed_path)
+                .unwrap();
+        let mod_c =
+            install_mod_from_folder_into(root_to_string(&src_c), false, &paths.installed_path)
+                .unwrap();
+
+        // 预设 A：启用 mod_a + mod_b
+        enable_mod_from(&paths.installed_path, &game_root, &mod_a.mod_id, true).unwrap();
+        enable_mod_from(&paths.installed_path, &game_root, &mod_b.mod_id, true).unwrap();
+        let preset_a = create_mod_preset_from(&paths, "日常预设".to_string(), false).unwrap();
+        assert_eq!(preset_a.enabled_mod_ids.len(), 2);
+        assert!(!preset_a.include_model_remaps);
+
+        // 切换到 mod_b + mod_c 并保存为预设 B
+        disable_mod_from(&paths.installed_path, &game_root, &mod_a.mod_id).unwrap();
+        enable_mod_from(&paths.installed_path, &game_root, &mod_c.mod_id, true).unwrap();
+        let preset_b = create_mod_preset_from(&paths, "联机预设".to_string(), false).unwrap();
+        assert_eq!(list_mod_presets_from(&paths.mods_path).unwrap().len(), 2);
+
+        // 重命名并切回预设 A：验证差量切换只禁用 mod_c、启用 mod_a、保留 mod_b 不变
+        let renamed_a = rename_mod_preset_in(
+            &paths.mods_path,
+            preset_a.id.clone(),
+            "日常太刀".to_string(),
+        )
+        .unwrap();
+        assert_eq!(renamed_a.name, "日常太刀");
+
+        let plan = preview_apply_mod_preset_from(&paths, &game_root, &preset_a.id, None).unwrap();
+        assert_eq!(plan.to_disable_count, 1);
+        assert_eq!(plan.to_enable_count, 1);
+        assert_eq!(plan.unchanged_enabled_count, 1);
+
+        let applied = apply_mod_preset_from_with_progress(
+            &paths,
+            &game_root,
+            &preset_a.id,
+            None,
+            true,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(applied.disabled_count, 1);
+        assert_eq!(applied.enabled_count, 1);
+        assert_eq!(applied.unchanged_enabled_count, 1);
+        assert!(game_root.join("nativePC/wp/a.mod3").is_file());
+        assert!(game_root.join("nativePC/wp/b.mod3").is_file());
+        assert!(!game_root.join("nativePC/wp/c.mod3").exists());
+
+        // 覆盖更新与删除预设
+        let updated_b =
+            update_mod_preset_from_current_in(&paths, preset_b.id.clone(), Some(true)).unwrap();
+        assert!(updated_b.include_model_remaps);
+        let toggled_b =
+            set_mod_preset_include_remaps_in(&paths.mods_path, preset_b.id.clone(), false).unwrap();
+        assert!(!toggled_b.include_model_remaps);
+        delete_mod_preset_in(&paths.mods_path, preset_b.id).unwrap();
+        assert_eq!(list_mod_presets_from(&paths.mods_path).unwrap().len(), 1);
+
+        cleanup(root);
+    }
+
+    #[test]
+    fn mod_preset_include_model_remaps_switch_controls_remap_sync() {
+        let root = temp_root("mod_preset_remaps");
+        let paths = LibraryPaths {
+            software_data_path: root.clone(),
+            mods_path: root.join("mods"),
+            installed_path: root.join("mods").join("installed"),
+            staging_path: root.join("mods").join("staging"),
+            import_staging_path: root.join("mods").join("staging").join("imports"),
+            categories_path: root.join("mods").join("categories.json"),
+            workspace_snapshot_path: root.join("mods").join("workspace-snapshot.json"),
+        };
+        let game_root = root.join("game");
+        fs::create_dir_all(&paths.installed_path).unwrap();
+        fs::create_dir_all(&game_root).unwrap();
+
+        let src = root.join("src_mod");
+        write_file(&src.join("nativePC/wp/swo/bs_swo001/mod/bs_swo001.mod3"));
+        let installed =
+            install_mod_from_folder_into(root_to_string(&src), false, &paths.installed_path)
+                .unwrap();
+        let details =
+            super::get_mod_remap_details_from(&paths.installed_path, &installed.mod_id).unwrap();
+        let group = &details.groups[0];
+        let target_1 = group.targets[0].target_id.clone();
+        let target_2 = group.targets[1].target_id.clone();
+
+        // 预设 1：模型改绑为 target_1
+        let mut ctx = load_installed_manifest(&paths.installed_path, &installed.mod_id).unwrap();
+        ctx.manifest.model_remaps = vec![ModelRemapSelection {
+            group_key: group.group_key.clone(),
+            target_id: target_1.clone(),
+        }];
+        save_manifest(&ctx.manifest_path, &ctx.manifest).unwrap();
+        enable_mod_from(&paths.installed_path, &game_root, &installed.mod_id, true).unwrap();
+        let preset_1 = create_mod_preset_from(&paths, "改绑1".to_string(), false).unwrap();
+
+        // 将当前 MOD 改绑改为 target_2
+        disable_mod_from(&paths.installed_path, &game_root, &installed.mod_id).unwrap();
+        let mut ctx = load_installed_manifest(&paths.installed_path, &installed.mod_id).unwrap();
+        ctx.manifest.model_remaps = vec![ModelRemapSelection {
+            group_key: group.group_key.clone(),
+            target_id: target_2.clone(),
+        }];
+        save_manifest(&ctx.manifest_path, &ctx.manifest).unwrap();
+        enable_mod_from(&paths.installed_path, &game_root, &installed.mod_id, true).unwrap();
+
+        // 默认 include_model_remaps = false：应用预设 1 不应改变当前改绑（仍为 target_2）
+        let applied_no_remap = apply_mod_preset_from_with_progress(
+            &paths,
+            &game_root,
+            &preset_1.id,
+            Some(false),
+            true,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(applied_no_remap.remapped_count, 0);
+        let ctx_after_no =
+            load_installed_manifest(&paths.installed_path, &installed.mod_id).unwrap();
+        assert_eq!(ctx_after_no.manifest.model_remaps[0].target_id, target_2);
+
+        // 开启 include_model_remaps = true：应用预设 1 后改绑应切换回 target_1
+        let applied_with_remap = apply_mod_preset_from_with_progress(
+            &paths,
+            &game_root,
+            &preset_1.id,
+            Some(true),
+            true,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(applied_with_remap.remapped_count, 1);
+        let ctx_after_yes =
+            load_installed_manifest(&paths.installed_path, &installed.mod_id).unwrap();
+        assert_eq!(ctx_after_yes.manifest.model_remaps[0].target_id, target_1);
+
+        cleanup(root);
     }
 }

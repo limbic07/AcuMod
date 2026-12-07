@@ -535,6 +535,114 @@ export interface ModCategoryDeleteResult {
   message: string;
 }
 
+export interface ModelRemapSelection {
+  groupKey: string;
+  targetId: string;
+}
+
+export interface ModPreset {
+  id: string;
+  name: string;
+  enabledModIds: string[];
+  conflictOrders: Record<string, string[]>;
+  includeModelRemaps: boolean;
+  modRemaps: Record<string, ModelRemapSelection[]>;
+  createdAtUnixSeconds: number;
+  updatedAtUnixSeconds: number;
+}
+
+export interface ModPresetApplyPlan {
+  presetId: string;
+  presetName: string;
+  includeModelRemaps: boolean;
+  toEnableCount: number;
+  toDisableCount: number;
+  toRemapCount: number;
+  unchangedEnabledCount: number;
+  missingModCount: number;
+  toEnableNames: string[];
+  toDisableNames: string[];
+  toRemapNames: string[];
+  missingModIds: string[];
+  untrackedOverwriteCount: number;
+  warnings: string[];
+  message: string;
+}
+
+export interface ModPresetApplyResult {
+  presetId: string;
+  presetName: string;
+  includeModelRemaps: boolean;
+  enabledCount: number;
+  disabledCount: number;
+  remappedCount: number;
+  unchangedEnabledCount: number;
+  skippedMissingCount: number;
+  warnings: string[];
+  message: string;
+}
+
+export function listModPresets(): Promise<ModPreset[]> {
+  return invoke<ModPreset[]>("list_mod_presets");
+}
+
+export function createModPreset(
+  name: string,
+  includeModelRemaps: boolean,
+): Promise<ModPreset> {
+  return invoke<ModPreset>("create_mod_preset", { name, includeModelRemaps });
+}
+
+export function updateModPresetFromCurrent(
+  presetId: string,
+  includeModelRemaps?: boolean,
+): Promise<ModPreset> {
+  return invoke<ModPreset>("update_mod_preset_from_current", {
+    presetId,
+    includeModelRemaps: includeModelRemaps ?? null,
+  });
+}
+
+export function renameModPreset(presetId: string, name: string): Promise<ModPreset> {
+  return invoke<ModPreset>("rename_mod_preset", { presetId, name });
+}
+
+export function setModPresetIncludeRemaps(
+  presetId: string,
+  includeModelRemaps: boolean,
+): Promise<ModPreset> {
+  return invoke<ModPreset>("set_mod_preset_include_remaps", {
+    presetId,
+    includeModelRemaps,
+  });
+}
+
+export function deleteModPreset(presetId: string): Promise<void> {
+  return invoke<void>("delete_mod_preset", { presetId });
+}
+
+export function previewApplyModPreset(
+  presetId: string,
+  includeModelRemaps?: boolean,
+): Promise<ModPresetApplyPlan> {
+  return invoke<ModPresetApplyPlan>("preview_apply_mod_preset", {
+    presetId,
+    includeModelRemaps: includeModelRemaps ?? null,
+  });
+}
+
+export function applyModPreset(
+  presetId: string,
+  includeModelRemaps: boolean | undefined,
+  confirmOverwrite: boolean,
+): Promise<ModPresetApplyResult> {
+  return invoke<ModPresetApplyResult>("apply_mod_preset", {
+    presetId,
+    includeModelRemaps: includeModelRemaps ?? null,
+    confirmOverwrite,
+  });
+}
+
 export function getModLibraryStatus(): Promise<ModLibraryStatus> {
   return invoke<ModLibraryStatus>("get_mod_library_status");
 }

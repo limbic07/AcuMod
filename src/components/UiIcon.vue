@@ -21,7 +21,8 @@ defineProps<{
     | "arrowUp"
     | "arrowDown"
     | "filter"
-    | "grip";
+    | "grip"
+    | "play";
 }>();
 </script>
 
@@ -104,6 +105,9 @@ defineProps<{
       <circle cx="15" cy="12" r=".7" fill="currentColor" stroke="none" />
       <circle cx="9" cy="18" r=".7" fill="currentColor" stroke="none" />
       <circle cx="15" cy="18" r=".7" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'play'">
+      <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
     </template>
   </svg>
 </template>

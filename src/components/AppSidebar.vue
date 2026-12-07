@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import UiIcon from "./UiIcon.vue";
 
-export type WorkspaceView = "library" | "import" | "conflicts" | "settings";
+export type WorkspaceView = "library" | "import" | "conflicts" | "agent" | "settings";
 
 defineProps<{
   activeView: WorkspaceView;
-  gameStatusLabel: string;
-  gameStatusClass: string;
   conflictCount: number;
+  isLaunchingGame: boolean;
 }>();
 
 defineEmits<{
   select: [view: WorkspaceView];
+  launchGame: [];
 }>();
 </script>
 
@@ -52,6 +52,13 @@ defineEmits<{
         <span><UiIcon name="layers" />冲突管理</span>
         <strong v-if="conflictCount">{{ conflictCount }}</strong>
       </button>
+      <button
+        type="button"
+        :class="{ active: activeView === 'agent' }"
+        @click="$emit('select', 'agent')"
+      >
+        <span><UiIcon name="sparkles" />AcuAI</span>
+      </button>
 
       <p class="tools-label">工具</p>
       <button
@@ -63,9 +70,17 @@ defineEmits<{
       </button>
     </nav>
 
-    <div class="game-state">
-      <span>游戏目录</span>
-      <strong :class="gameStatusClass">{{ gameStatusLabel }}</strong>
+    <div class="sidebar-launch">
+      <button
+        type="button"
+        class="launch-game-button"
+        :disabled="isLaunchingGame"
+        title="通过 Steam 启动怪物猎人：世界"
+        @click="$emit('launchGame')"
+      >
+        <UiIcon name="play" />
+        <span>{{ isLaunchingGame ? "正在启动..." : "开始游戏" }}</span>
+      </button>
     </div>
   </aside>
 </template>
@@ -73,7 +88,8 @@ defineEmits<{
 <style scoped>
 .app-sidebar {
   display: flex;
-  min-height: 100vh;
+  min-height: 0;
+  height: 100%;
   flex-direction: column;
   padding: 14px 12px 12px;
   border-right: 1px solid var(--ui-border);
@@ -230,31 +246,44 @@ kbd {
   text-align: center;
 }
 
-.game-state {
-  display: grid;
-  gap: 4px;
+.sidebar-launch {
   margin-top: auto;
-  padding: 11px 8px 0;
+  padding-top: 12px;
   border-top: 1px solid var(--ui-border);
 }
 
-.game-state span {
-  color: var(--ui-dim);
-  font-size: 0.74rem;
+.launch-game-button {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius);
+  color: #ffffff;
+  background: var(--ui-accent);
+  font: inherit;
+  font-size: 0.9rem;
   font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
-.game-state strong {
-  color: var(--ui-muted);
-  font-size: 0.84rem;
+.launch-game-button :deep(.ui-icon) {
+  width: 14px;
+  height: 14px;
 }
 
-.game-state strong.success {
-  color: var(--ui-green);
+.launch-game-button:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
 }
 
-.game-state strong.warning {
-  color: var(--ui-yellow);
+.launch-game-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
 }
 
 @media (max-width: 760px) {
@@ -275,7 +304,7 @@ kbd {
   }
 
   .workspace-nav > p,
-  .game-state,
+  .sidebar-launch,
   .import-shortcut kbd,
   .brand > div {
     display: none;

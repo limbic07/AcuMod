@@ -7,7 +7,6 @@ defineProps<{
   modCount: number;
   enabledModCount: number;
   isRefreshing: boolean;
-  agentOpen: boolean;
   gameStatusLabel: string;
   gameStatusClass: string;
   gamePath: string | null;
@@ -15,7 +14,6 @@ defineProps<{
 
 defineEmits<{
   refresh: [];
-  toggleAgent: [];
 }>();
 
 const pageCopy: Record<WorkspaceView, { title: string; description: string }> = {
@@ -30,6 +28,10 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
   conflicts: {
     title: "冲突管理",
     description: "调整已启用 MOD 的覆盖顺序。",
+  },
+  agent: {
+    title: "AcuAI",
+    description: "用自然语言查询、启停、调整冲突或搜索 MHW MOD 页面。",
   },
   settings: {
     title: "设置",
@@ -55,9 +57,6 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
         @click="$emit('refresh')"
       >
         <UiIcon name="refresh" />
-      </button>
-      <button type="button" class="agent-action" @click="$emit('toggleAgent')">
-        <UiIcon name="sparkles" />{{ agentOpen ? "收起 AcuAI" : "AcuAI" }}
       </button>
     </div>
   </header>

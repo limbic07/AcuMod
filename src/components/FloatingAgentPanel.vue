@@ -353,18 +353,7 @@ watch(
 </script>
 
 <template>
-  <button
-    v-if="!props.open"
-    type="button"
-    class="agent-launcher"
-    title="打开 AcuAI"
-    aria-label="打开 AcuAI"
-    @click="$emit('openPanel')"
-  >
-    AcuAI
-  </button>
-
-  <aside v-else class="agent-panel" aria-label="AcuAI">
+  <section class="agent-panel" aria-label="AcuAI">
     <header class="agent-header">
       <div class="agent-brand">
         <p>Acumen MOD Manager</p>
@@ -372,16 +361,7 @@ watch(
       </div>
       <div class="header-actions">
         <button type="button" title="清空当前对话" :disabled="isSending" @click="clearConversation">
-          清空
-        </button>
-        <button
-          type="button"
-          class="close-button"
-          title="关闭 AcuAI"
-          aria-label="关闭 AcuAI"
-          @click="$emit('close')"
-        >
-          ×
+          清空对话
         </button>
       </div>
     </header>
@@ -533,55 +513,22 @@ watch(
         </button>
       </form>
     </template>
-  </aside>
+  </section>
 </template>
 
 <style scoped>
-.agent-launcher,
-.agent-panel {
-  position: fixed;
-  z-index: 15;
-  right: 24px;
-  bottom: 24px;
-}
-
-.agent-launcher {
-  display: inline-flex;
-  width: 46px;
-  height: 46px;
-  min-width: 46px;
-  min-height: 46px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--ui-accent);
-  border-radius: 10px;
-  color: #ffffff;
-  background: var(--ui-accent);
-  font: inherit;
-  font-size: 0.72rem;
-  font-weight: 800;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: 0 12px 28px rgba(106, 72, 54, 0.24);
-}
-
-.agent-launcher:hover {
-  border-color: var(--ui-accent-hover);
-  background: var(--ui-accent-hover);
-}
-
+/* 独立页模式：填满右侧工作区内容高度，不再以悬浮窗遮挡其它页面。 */
 .agent-panel {
   display: flex;
-  width: min(740px, calc(100vw - 32px));
-  height: min(760px, calc(100vh - 72px));
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
   color: var(--ui-text-soft);
   background: #ffffff;
-  box-shadow: 0 20px 56px rgba(45, 42, 38, 0.16);
 }
 
 .agent-header {
@@ -1076,15 +1023,8 @@ watch(
 }
 
 @media (max-width: 520px) {
-  .agent-launcher,
   .agent-panel {
-    right: 16px;
-    bottom: 16px;
-  }
-
-  .agent-panel {
-    width: calc(100vw - 32px);
-    height: min(560px, calc(100vh - 76px));
+    border-radius: 6px;
   }
 }
 </style>

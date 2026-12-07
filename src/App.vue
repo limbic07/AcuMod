@@ -11,6 +11,7 @@ import ModCategoryManager from "./components/ModCategoryManager.vue";
 import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
+import WindowTitlebar from "./components/WindowTitlebar.vue";
 import {
   buildBranchGroupSuggestions,
   type BranchGroupSuggestion,
@@ -25,6 +26,7 @@ import {
   detectGameDirectory,
   getGameDirectoryStatus,
   getGameTextSettings,
+  launchGameViaSteam,
   saveGameDirectory,
   saveGameTextLanguage,
   type GameDirectoryStatus,
@@ -200,7 +202,8 @@ const branchSuggestionError = ref("");
 const isRestoringAll = ref(false);
 const isApplyingConflict = ref(false);
 const activeView = ref<WorkspaceView>("library");
-const isAgentPanelOpen = ref(false);
+const isLaunchingGame = ref(false);
+const launchGameError = ref("");
 const selectedConflictGroupId = ref("");
 const isDragActive = ref(false);
 const isHandlingDrop = ref(false);
@@ -1447,6 +1450,24 @@ function selectWorkspace(view: WorkspaceView) {
   }
 
   activeView.value = view;
+}
+
+async function launchGame() {
+  if (isLaunchingGame.value) {
+    return;
+  }
+
+  isLaunchingGame.value = true;
+  launchGameError.value = "";
+  try {
+    await launchGameViaSteam();
+  } catch (error) {
+    launchGameError.value = userFacingError(error);
+  } finally {
+    window.setTimeout(() => {
+      isLaunchingGame.value = false;
+    }, 800);
+  }
 }
 
 function selectConflict(groupId: string) {
@@ -2736,16 +2757,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="app-shell">
+  <div class="app-frame">
+    <WindowTitlebar />
+    <main class="app-shell">
     <AppSidebar
       :active-view="activeView"
-      :game-status-label="statusLabel"
-      :game-status-class="statusClass"
       :conflict-count="conflictGroups.length"
+      :is-launching-game="isLaunchingGame"
       @select="selectWorkspace"
+      @launch-game="launchGame"
     />
 
-    <div class="app-workspace">
+    <div class="app-workspace" :class="{ 'agent-view-active': activeView === 'agent' }">
       <AppTopbar
         :active-view="activeView"
         :mod-count="installedMods.length"
@@ -2757,16 +2780,21 @@ onBeforeUnmount(() => {
           isRefreshingModViews ||
           isOperationInProgress
         "
-        :agent-open="isAgentPanelOpen"
         :game-status-label="statusLabel"
         :game-status-class="statusClass"
         :game-path="gameStatus?.path ?? null"
         @refresh="refreshCurrentWorkspace"
-        @toggle-agent="isAgentPanelOpen = !isAgentPanelOpen"
       />
       <OperationStatusBar :operation="activeOperation" />
+      <p v-if="launchGameError" class="launch-game-error" role="alert">
+        <span>{{ launchGameError }}</span>
+        <button type="button" class="text-button" @click="launchGameError = ''">关闭</button>
+      </p>
 
-      <div class="workspace-content" :class="{ 'library-content': activeView === 'library' }">
+      <div
+        class="workspace-content"
+        :class="{ 'library-content': activeView === 'library', 'agent-content': activeView === 'agent' }"
+      >
         <div v-show="activeView === 'settings'" class="workspace-page">
           <section class="panel">
       <div class="panel-heading">
@@ -3557,18 +3585,21 @@ onBeforeUnmount(() => {
       </section>
     </section>
         </div>
+
+        <div v-show="activeView === 'agent'" class="workspace-page agent-workspace">
+          <FloatingAgentPanel
+            :open="activeView === 'agent'"
+            :operation-busy="isOperationInProgress"
+            @open-panel="activeView = 'agent'"
+            @close="activeView = 'library'"
+            @open-settings="activeView = 'settings'"
+            @workspace-changed="handleAgentWorkspaceChanged"
+          />
+        </div>
       </div>
     </div>
-
-    <FloatingAgentPanel
-      :open="isAgentPanelOpen"
-      :operation-busy="isOperationInProgress"
-      @open-panel="isAgentPanelOpen = true"
-      @close="isAgentPanelOpen = false"
-      @open-settings="activeView = 'settings'"
-      @workspace-changed="handleAgentWorkspaceChanged"
-    />
   </main>
+  </div>
 
   <ModCategoryManager
     :is-open="isCategoryManagerOpen"
@@ -3803,9 +3834,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.app-frame {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ui-canvas);
+}
+
 .app-shell {
   display: grid;
-  height: 100vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100vh - 34px);
   grid-template-columns: 220px minmax(0, 1fr);
   overflow: hidden;
   background: var(--ui-canvas);
@@ -3813,12 +3855,31 @@ onBeforeUnmount(() => {
 
 .app-workspace {
   display: block;
-  height: 100vh;
+  height: 100%;
   width: 100%;
   max-width: calc(100vw - 220px);
   min-width: 0;
   min-height: 0;
   overflow: auto;
+}
+
+.app-workspace.agent-view-active {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.launch-game-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 20px;
+  border-bottom: 1px solid rgba(186, 91, 81, 0.3);
+  color: var(--ui-red);
+  background: var(--ui-red-soft);
+  font-size: 0.8rem;
 }
 
 .workspace-content {
@@ -3834,11 +3895,28 @@ onBeforeUnmount(() => {
   padding: 0 0 44px;
 }
 
+.workspace-content.agent-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  padding: 14px 18px 18px;
+  overflow: hidden;
+}
+
 .workspace-page {
   width: 100%;
   max-width: 1180px;
   min-width: 0;
   margin: 0 auto;
+}
+
+.workspace-page.agent-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: 1040px;
+  flex-direction: column;
 }
 
 .workspace-page.library-workspace {

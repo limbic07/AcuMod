@@ -302,12 +302,31 @@ body,
   background: var(--ui-accent-hover);
 }
 
-#app .facts dt {
-  color: var(--ui-muted);
-  background: #f0eee8;
+#app .facts {
+  border: 0;
+  border-top: 1px solid var(--ui-border);
+  background: transparent;
 }
 
-#app .facts dd,
+#app .facts div {
+  border-bottom: 1px solid #ece9e1;
+  background: transparent;
+}
+
+#app .facts div:last-child {
+  border-bottom: 0;
+}
+
+#app .facts dt {
+  color: var(--ui-muted);
+  background: transparent;
+}
+
+#app .facts dd {
+  color: var(--ui-text-soft);
+  background: transparent;
+}
+
 #app .file-preview li,
 #app .compact-list li,
 #app .model-replacement-list li {
@@ -825,15 +844,33 @@ body,
 
 #app .conflict-order-list li,
 #app .conflict-file-details,
-#app .agent-settings-grid,
-#app .credential-status,
-#app .api-key-form,
 #app .knowledge-import,
 #app .knowledge-disclaimer,
 #app .pack-row {
   border-color: var(--ui-border);
   color: var(--ui-text-soft);
   background: #fbfaf7;
+}
+
+/* 设置页 AcuAI 表单区域保持与白底卡片一致，避免出现割裂的浅灰底色块。 */
+#app .agent-settings-grid,
+#app .credential-status,
+#app .api-key-form {
+  border: 0;
+  color: var(--ui-text-soft);
+  background: transparent;
+}
+
+#app .launch-game-button {
+  border-color: var(--ui-accent);
+  color: #ffffff;
+  background: var(--ui-accent);
+}
+
+#app .launch-game-button:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  color: #ffffff;
+  background: var(--ui-accent-hover);
 }
 
 #app .pack-state {

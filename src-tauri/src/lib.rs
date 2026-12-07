@@ -58,6 +58,7 @@ pub fn run() {
             commands::game::detect_game_directory,
             commands::game::get_game_directory_status,
             commands::game::get_game_text_settings,
+            commands::game::launch_game_via_steam,
             commands::game::save_game_directory,
             commands::game::save_game_text_language,
             commands::mod_library::apply_conflict_order,

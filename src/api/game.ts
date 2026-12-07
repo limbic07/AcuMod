@@ -35,3 +35,8 @@ export function getGameTextSettings(): Promise<GameTextSettings> {
 export function saveGameTextLanguage(language: GameTextLanguage): Promise<GameTextSettings> {
   return invoke<GameTextSettings>("save_game_text_language", { language });
 }
+
+/** 通过 Steam 协议启动 Monster Hunter: World。 */
+export function launchGameViaSteam(): Promise<void> {
+  return invoke<void>("launch_game_via_steam");
+}

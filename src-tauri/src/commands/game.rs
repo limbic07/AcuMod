@@ -1,7 +1,19 @@
+use tauri_plugin_opener::OpenerExt;
+
 use crate::{
     services::game::{self, GameDirectoryStatus, GameTextSettings},
     storage::config::GameTextLanguage,
 };
+
+const MHW_STEAM_LAUNCH_URL: &str = "steam://rungameid/582010";
+
+/// 通过 Steam 协议启动 Monster Hunter: World（AppID 582010）。
+#[tauri::command]
+pub fn launch_game_via_steam(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(MHW_STEAM_LAUNCH_URL, None::<String>)
+        .map_err(|error| format!("无法通过 Steam 启动游戏，请确认已安装 Steam：{error}"))
+}
 
 #[tauri::command]
 pub fn get_game_directory_status(app: tauri::AppHandle) -> Result<GameDirectoryStatus, String> {

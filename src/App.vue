@@ -3675,34 +3675,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div
-          v-if="selectedRemapGroup.modelKind === 'armor'"
-          class="remap-rank-switch"
-          role="tablist"
-          aria-label="选择防具位阶"
-        >
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="remapArmorRank === 'lowHighRank'"
-            :class="{ active: remapArmorRank === 'lowHighRank' }"
-            :disabled="isApplyingRemap || remapDetails.enabled"
-            @click="remapArmorRank = 'lowHighRank'"
-          >
-            上下位（初阶／进阶）
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="remapArmorRank === 'masterRank'"
-            :class="{ active: remapArmorRank === 'masterRank' }"
-            :disabled="isApplyingRemap || remapDetails.enabled"
-            @click="remapArmorRank = 'masterRank'"
-          >
-            大师位（Master）
-          </button>
-        </div>
-
         <div class="remap-fields simplified-remap-fields">
           <label class="remap-target-search">
             <span>搜索目标</span>
@@ -3717,9 +3689,45 @@ onBeforeUnmount(() => {
             </small>
           </label>
 
-          <label>
-            <span>替换模型</span>
-            <select :value="selectedRemapTargetId" :disabled="isApplyingRemap || remapDetails.enabled" @change="updateRemapTarget">
+          <div class="remap-target-field">
+            <div class="remap-target-label-row">
+              <label for="remap-target-select">替换模型</label>
+              <div
+                v-if="selectedRemapGroup.modelKind === 'armor'"
+                class="remap-rank-switch"
+                role="tablist"
+                aria-label="选择防具位阶"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  title="上下位（初阶／进阶）"
+                  :aria-selected="remapArmorRank === 'lowHighRank'"
+                  :class="{ active: remapArmorRank === 'lowHighRank' }"
+                  :disabled="isApplyingRemap || remapDetails.enabled"
+                  @click="remapArmorRank = 'lowHighRank'"
+                >
+                  上下位
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  title="大师位（Master）"
+                  :aria-selected="remapArmorRank === 'masterRank'"
+                  :class="{ active: remapArmorRank === 'masterRank' }"
+                  :disabled="isApplyingRemap || remapDetails.enabled"
+                  @click="remapArmorRank = 'masterRank'"
+                >
+                  大师位
+                </button>
+              </div>
+            </div>
+            <select
+              id="remap-target-select"
+              :value="selectedRemapTargetId"
+              :disabled="isApplyingRemap || remapDetails.enabled"
+              @change="updateRemapTarget"
+            >
               <option value="">恢复默认</option>
               <option v-for="target in filteredRemapTargets" :key="target.targetId" :value="target.targetId">
                 {{ remapTargetOptionLabel(selectedRemapGroup, target.targetId) }}
@@ -3728,7 +3736,7 @@ onBeforeUnmount(() => {
                 其他飞翔爪编号
               </option>
             </select>
-          </label>
+          </div>
 
           <label v-if="selectedRemapTargetId === MANUAL_SLINGER_TARGET">
             <span>飞翔爪编号</span>
@@ -5599,25 +5607,42 @@ button.danger:hover:not(:disabled) {
   background: var(--ui-accent-soft);
 }
 
+.remap-target-field {
+  display: grid;
+  gap: 6px;
+}
+
+.remap-target-label-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.remap-target-label-row label {
+  color: var(--ui-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .remap-rank-switch {
   display: inline-flex;
-  gap: 6px;
-  padding: 4px;
+  gap: 4px;
+  padding: 2px;
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--ui-surface-raised);
   width: fit-content;
 }
 
 .remap-rank-switch button {
-  min-height: 30px;
-  padding: 0 12px;
+  min-height: 24px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--ui-muted);
   background: transparent;
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 620;
 }
 
 .remap-rank-switch button:hover:not(:disabled) {
@@ -5627,7 +5652,7 @@ button.danger:hover:not(:disabled) {
 }
 
 .remap-rank-switch button.active {
-  border-color: rgba(217, 119, 87, 0.38);
+  border-color: rgba(217, 119, 87, 0.45);
   color: #87452f;
   background: #f7e8df;
   font-weight: 700;

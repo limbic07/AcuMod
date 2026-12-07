@@ -873,6 +873,18 @@ body,
   background: var(--ui-accent-hover);
 }
 
+#app .remap-rank-switch button {
+  border-color: transparent;
+  color: var(--ui-muted);
+  background: transparent;
+}
+
+#app .remap-rank-switch button.active {
+  border-color: rgba(217, 119, 87, 0.45);
+  color: #87452f;
+  background: #f7e8df;
+}
+
 #app .pack-state {
   background: var(--ui-green) !important;
 }

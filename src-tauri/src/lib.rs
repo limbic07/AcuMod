@@ -25,6 +25,16 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                // 部分宿主终端（例如 IDE 内置终端）会向子进程继承 STARTF_USESHOWWINDOW=SW_HIDE，
+                // 导致 Windows 首个 ShowWindow(SW_SHOWDEFAULT) 将主窗口保持隐藏；这里显式展示并前置。
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let coordinator = window.state::<operations::OperationCoordinator>();

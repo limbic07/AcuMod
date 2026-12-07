@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, OnceLock,
     },
     thread,
@@ -12,7 +12,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::{
     services::{
@@ -27,14 +27,28 @@ use crate::{
 const PLUGIN_FILE_NAME: &str = "acumod_studio.dll";
 const CMD_FILE_NAME: &str = "acumod_studio_cmd.json";
 const STATUS_FILE_NAME: &str = "acumod_studio_status.json";
+const BATCH_PROGRESS_EVENT_NAME: &str = "studio-preview-batch-progress";
 const HEARTBEAT_FRESH_SECS: u64 = 5;
+const COVER_FULL_MAX_WIDTH: u32 = 540;
+const COVER_THUMB_MAX_WIDTH: u32 = 120;
+const DEFAULT_CAPTURE_SETTLE_DELAY_MS: u64 = 1000;
+const MIN_CAPTURE_SETTLE_DELAY_MS: u64 = 300;
+const MAX_CAPTURE_SETTLE_DELAY_MS: u64 = 5000;
+const HUNTER_VISIBLE_MIN_COVERAGE: f64 = 5.5;
+const HUNTER_SPAWN_TIMEOUT_MS: u64 = 6000;
 const MODEL_INDEX_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../references/mhwi-data/curated/model-index.json"
 ));
+const ARMOR_MENU_ORDER_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../references/mhwi-data/curated/armor-menu-order.json"
+));
 
 static LAST_DISPATCHED_COMMAND_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_STUDIO_TEX_SEQ: AtomicU64 = AtomicU64::new(0);
+static STUDIO_CAPTURE_BUSY: AtomicBool = AtomicBool::new(false);
+static STUDIO_BATCH_CANCEL: AtomicBool = AtomicBool::new(false);
 static ARMOR_PL_CATALOG: OnceLock<ArmorPlCatalog> = OnceLock::new();
 static ACTIVE_DIAG_SESSION: OnceLock<Mutex<Option<ActiveDiagSession>>> = OnceLock::new();
 
@@ -59,11 +73,31 @@ pub struct StudioLiveStatus {
     #[serde(default)]
     pub original_armor_ids: Option<[u32; 5]>,
     #[serde(default)]
+    pub stance_lock_supported: bool,
+    #[serde(default)]
+    pub stance_locked: bool,
+    #[serde(default = "default_neg_one")]
+    pub current_action_set: i32,
+    #[serde(default = "default_neg_one")]
+    pub current_action_id: i32,
+    #[serde(default)]
+    pub current_anim_id: u32,
+    #[serde(default)]
+    pub locked_anim_id: u32,
+    #[serde(default)]
+    pub current_anim_frame: f32,
+    #[serde(default)]
+    pub max_anim_frame: f32,
+    #[serde(default)]
     pub last_command_id: u64,
     #[serde(default)]
     pub last_command_result: String,
     #[serde(default)]
     pub last_error: String,
+}
+
+fn default_neg_one() -> i32 {
+    -1
 }
 
 /// AcuMod 汇总后的实机预览插件安装与联机状态。
@@ -152,6 +186,81 @@ pub struct StudioPreB2DiagReport {
     pub conclusions: Vec<String>,
 }
 
+/// 单个 MOD 已缓存的实机预览封面摘要（列表行直接展示低开销 `120px` 缩略图）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioPreviewCoverEntry {
+    pub mod_id: String,
+    pub captured_at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub thumb_data_url: String,
+    pub file_path: String,
+}
+
+/// 单个 MOD 的高清实机立绘封面（点击大图灯箱时按需读取 `540px` 原图）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioPreviewCoverFull {
+    pub mod_id: String,
+    pub captured_at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub file_path: String,
+    pub full_data_url: String,
+}
+
+/// 批量实机封面拍摄请求。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioBatchCaptureRequest {
+    pub mod_ids: Vec<String>,
+    #[serde(default)]
+    pub skip_existing: bool,
+    /// 猎人模型刷出后额外等待高清贴图与物理稳定的毫秒数（默认 1000ms，范围 300~5000ms）。
+    #[serde(default)]
+    pub settle_delay_ms: Option<u64>,
+}
+
+/// 批量拍摄中的单条失败/跳过记录。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioBatchCaptureFailure {
+    pub mod_id: String,
+    pub mod_name: String,
+    pub reason: String,
+}
+
+/// 批量实机拍摄实时进度事件（`studio-preview-batch-progress`）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioBatchCaptureProgress {
+    pub running: bool,
+    pub cancelled: bool,
+    pub total: usize,
+    pub completed: usize,
+    pub succeeded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub current_mod_id: Option<String>,
+    pub current_mod_name: Option<String>,
+    pub latest_cover: Option<StudioPreviewCoverEntry>,
+    pub last_error: Option<String>,
+}
+
+/// 批量实机拍摄最终汇总结果。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioBatchCaptureSummary {
+    pub total: usize,
+    pub succeeded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub cancelled: bool,
+    pub elapsed_ms: u64,
+    pub failed_items: Vec<StudioBatchCaptureFailure>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StudioCommandPayload<'a> {
@@ -176,11 +285,27 @@ struct RawArmorModelEntry {
     armor_ids: Vec<String>,
 }
 
-/// 从 `model-index.json` 构建的 `pl` 编号与游戏内 `armorId` 双向索引。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawArmorMenuOrder {
+    target_orders: HashMap<String, RawArmorMenuOrderEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawArmorMenuOrderEntry {
+    section_key: String,
+    #[serde(default)]
+    global_order: usize,
+}
+
+/// 从 `model-index.json` 与 `armor-menu-order.json` 构建的 `pl` 编号与游戏内 `armorId` 双向索引。
 struct ArmorPlCatalog {
     /// `plXXX_YYYY`（小写） -> `[head, body, arm, wst, leg]` 对应首个可用 `armorId`。
     pl_to_armor_ids: HashMap<String, [Option<u32>; 5]>,
-    /// 仅包含 5 个部位全部有效的完整套装 `pl` 列表（按 `pl` 编号排序，便于自动挑空槽位）。
+    /// 大师位（Master Rank）5 部位齐全的完整套装 `pl` 列表（优先作为实机暂存槽位，避免上下位部分外观色偏/染色异常）。
+    master_rank_full_set_pl_codes: Vec<String>,
+    /// 全部 5 部位齐全的完整套装 `pl` 列表（无空闲大师位槽位时作为兜底）。
     full_set_pl_codes: Vec<String>,
     /// `(part_idx, armor_id)` -> `plXXX_YYYY`。
     armor_id_to_pl: HashMap<(usize, u32), String>,
@@ -238,8 +363,35 @@ impl ArmorPlCatalog {
             .collect();
         full_set_pl_codes.sort();
 
+        let mr_order_map: HashMap<String, usize> =
+            serde_json::from_str::<RawArmorMenuOrder>(ARMOR_MENU_ORDER_JSON)
+                .map(|parsed| {
+                    parsed
+                        .target_orders
+                        .into_iter()
+                        .filter_map(|(target_id, entry)| {
+                            if entry.section_key == "masterRank" {
+                                target_id
+                                    .strip_prefix("armor:")
+                                    .map(|pl| (pl.to_ascii_lowercase(), entry.global_order))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+        let mut mr_with_order: Vec<(usize, String)> = full_set_pl_codes
+            .iter()
+            .filter_map(|pl| mr_order_map.get(pl).map(|&ord| (ord, pl.clone())))
+            .collect();
+        mr_with_order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let master_rank_full_set_pl_codes = mr_with_order.into_iter().map(|(_, pl)| pl).collect();
+
         Self {
             pl_to_armor_ids,
+            master_rank_full_set_pl_codes,
             full_set_pl_codes,
             armor_id_to_pl,
         }
@@ -449,6 +601,757 @@ pub fn restore_studio_armor(app: &tauri::AppHandle) -> Result<StudioCommandDispa
 /// 下发心跳连通性探测指令。
 pub fn ping_studio_plugin(app: &tauri::AppHandle) -> Result<StudioCommandDispatchResult, String> {
     dispatch_command(app, "ping", None)
+}
+
+/// 切换游戏内正面待机站姿锁定（方案 1：仅需插件 v0.2.0+ 支持 `ActionController::DoAction`）。
+pub fn set_studio_idle_stance_lock(
+    app: &tauri::AppHandle,
+    locked: bool,
+) -> Result<StudioCommandDispatchResult, String> {
+    let action = if locked {
+        "lock_idle_stance"
+    } else {
+        "unlock_idle_stance"
+    };
+    dispatch_command(app, action, None)
+}
+
+// ============================================================================
+// 切片 B2 / B3：实机封面存储、单 MOD 自动拍摄与批量安全拍摄队列
+// ============================================================================
+
+fn preview_thumbs_dir() -> Result<PathBuf, String> {
+    let dir = mod_library::software_data_path()?
+        .join("cache")
+        .join("preview_thumbs");
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("无法创建实机封面缓存目录 {}：{error}", dir.display()))?;
+    Ok(dir)
+}
+
+fn validate_cover_mod_id(mod_id: &str) -> Result<&str, String> {
+    let trimmed = mod_id.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains("..")
+    {
+        return Err(format!("非法的 MOD ID：{mod_id}"));
+    }
+    Ok(trimmed)
+}
+
+fn read_png_dimensions(bytes: &[u8]) -> (u32, u32) {
+    if bytes.len() >= 24 && &bytes[0..8] == &[137, 80, 78, 71, 13, 10, 26, 10] {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w, h);
+    }
+    (0, 0)
+}
+
+fn file_modified_ms(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("png.tmp");
+    fs::write(&tmp, bytes)
+        .map_err(|error| format!("写入临时封面文件 {} 失败：{error}", tmp.display()))?;
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        fs::write(path, bytes)
+            .map_err(|error| format!("写入封面文件 {} 失败：{error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// 列出本地已拍摄缓存的全部 MOD 实机封面缩略图（低开销 `120px` 3:4 立绘，供列表秒级渲染）。
+pub fn list_studio_preview_covers() -> Result<Vec<StudioPreviewCoverEntry>, String> {
+    let dir = preview_thumbs_dir()?;
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    let mut covers = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(mod_id) = file_name.strip_suffix(".thumb.png") else {
+            continue;
+        };
+        let Ok(thumb_bytes) = fs::read(&path) else {
+            continue;
+        };
+        let full_path = dir.join(format!("{mod_id}.png"));
+        let (width, height) = fs::read(&full_path)
+            .map(|b| read_png_dimensions(&b))
+            .unwrap_or_else(|_| read_png_dimensions(&thumb_bytes));
+        let captured_at_ms = file_modified_ms(if full_path.is_file() {
+            &full_path
+        } else {
+            &path
+        });
+        covers.push(StudioPreviewCoverEntry {
+            mod_id: mod_id.to_string(),
+            captured_at_ms,
+            width,
+            height,
+            thumb_data_url: studio_capture::png_to_data_url(&thumb_bytes),
+            file_path: full_path.to_string_lossy().into_owned(),
+        });
+    }
+    covers.sort_by(|a, b| b.captured_at_ms.cmp(&a.captured_at_ms));
+    Ok(covers)
+}
+
+/// 按需读取单个 MOD 的高清实机立绘原图（`540×720` PNG，用于大图灯箱预览）。
+pub fn get_studio_preview_cover_full(mod_id: &str) -> Result<StudioPreviewCoverFull, String> {
+    let mod_id = validate_cover_mod_id(mod_id)?;
+    let dir = preview_thumbs_dir()?;
+    let full_path = dir.join(format!("{mod_id}.png"));
+    if !full_path.is_file() {
+        return Err("该 MOD 尚未拍摄实机封面。".to_string());
+    }
+    let bytes = fs::read(&full_path)
+        .map_err(|error| format!("读取实机高清封面 {} 失败：{error}", full_path.display()))?;
+    let (width, height) = read_png_dimensions(&bytes);
+    Ok(StudioPreviewCoverFull {
+        mod_id: mod_id.to_string(),
+        captured_at_ms: file_modified_ms(&full_path),
+        width,
+        height,
+        file_path: full_path.to_string_lossy().into_owned(),
+        full_data_url: studio_capture::png_to_data_url(&bytes),
+    })
+}
+
+/// 删除单个 MOD 已缓存的实机封面（高清原图与列表缩略图同步移除）。
+pub fn delete_studio_preview_cover(mod_id: &str) -> Result<(), String> {
+    let mod_id = validate_cover_mod_id(mod_id)?;
+    let dir = preview_thumbs_dir()?;
+    let full_path = dir.join(format!("{mod_id}.png"));
+    let thumb_path = dir.join(format!("{mod_id}.thumb.png"));
+    if full_path.is_file() {
+        let _ = fs::remove_file(&full_path);
+    }
+    if thumb_path.is_file() {
+        let _ = fs::remove_file(&thumb_path);
+    }
+    Ok(())
+}
+
+/// 请求中止正在运行的批量实机拍摄队列（下一检查点立即停止并触发完整安全回滚）。
+pub fn cancel_studio_batch_capture() -> Result<bool, String> {
+    let was_busy = STUDIO_CAPTURE_BUSY.load(Ordering::Acquire);
+    STUDIO_BATCH_CANCEL.store(true, Ordering::Release);
+    Ok(was_busy)
+}
+
+/// 并发互斥守卫：同一时间仅允许一个实机拍摄任务操作游戏窗口与临时槽位。
+struct StudioBusyGuard;
+
+impl StudioBusyGuard {
+    fn acquire() -> Result<Self, String> {
+        if STUDIO_CAPTURE_BUSY
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("当前已有实机拍摄任务正在进行，请等待完成或先取消后再试。".to_string());
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for StudioBusyGuard {
+    fn drop(&mut self) {
+        STUDIO_CAPTURE_BUSY.store(false, Ordering::Release);
+    }
+}
+
+/// 实机拍摄会话：统一管理头发复位锚点、5 部位空槽位、方案 1 正面站姿锁定与 RAII 零残留回滚。
+struct StudioShootSession<'a> {
+    app: &'a tauri::AppHandle,
+    game_dir: PathBuf,
+    plugins_dir: PathBuf,
+    thumbs_dir: PathBuf,
+    mhw_pid: u32,
+    reset_slots: [i32; 5],
+    test_slot_pl: String,
+    test_slots: [i32; 5],
+    stance_locked_by_session: bool,
+    stage_guard: TempDiagGuard<'a>,
+}
+
+impl<'a> StudioShootSession<'a> {
+    fn begin(app: &'a tauri::AppHandle) -> Result<Self, String> {
+        // 先清理任何上一次手动诊断遗留的临时目录/联接
+        if let Ok(mut guard) = active_diag_session_lock().lock() {
+            if let Some(mut old) = guard.take() {
+                old.cleanup_staged_resources();
+            }
+        }
+
+        let (game_dir, plugins_dir, mhw_pid) = ensure_studio_ready(app)?;
+        let thumbs_dir = preview_thumbs_dir()?;
+        let catalog = ArmorPlCatalog::global();
+        let reset_anchor_pl = pick_clean_hair_reset_pl(&game_dir)?;
+        let (_, reset_slots) = catalog.resolve_pl_input(&reset_anchor_pl)?;
+        let test_slot_pl = pick_empty_armor_slot(&game_dir, catalog, &reset_anchor_pl)?;
+        let (_, test_slots) = catalog.resolve_pl_input(&test_slot_pl)?;
+
+        // 若已更新至 v0.2.0+ 且宿主验证通过，自动开启方案 1 正面待机站姿锁定。
+        let mut stance_locked_by_session = false;
+        if let Some(live) = read_live_status(&plugins_dir.join(STATUS_FILE_NAME)) {
+            if live.stance_lock_supported {
+                if dispatch_and_wait_ack(app, &plugins_dir, "lock_idle_stance", None, 2000).is_ok()
+                {
+                    stance_locked_by_session = true;
+                }
+            }
+        }
+
+        Ok(Self {
+            app,
+            game_dir,
+            plugins_dir,
+            thumbs_dir,
+            mhw_pid,
+            reset_slots,
+            test_slot_pl,
+            test_slots,
+            stance_locked_by_session,
+            stage_guard: TempDiagGuard::new(app),
+        })
+    }
+
+    /// 拍摄单套防具 MOD 并原子写入高清封面（`540px`）与列表缩略图（`120px`）。
+    fn capture_mod(
+        &mut self,
+        summary: &InstalledModSummary,
+        conflicting_ids: &HashSet<String>,
+        settle_delay_ms: u64,
+        check_cancel: bool,
+    ) -> Result<StudioPreviewCoverEntry, String> {
+        let mod_id = validate_cover_mod_id(&summary.id)?;
+        if check_cancel && STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+            return Err("用户已取消批量拍摄。".to_string());
+        }
+
+        let catalog = ArmorPlCatalog::global();
+
+        // 1. 快速通道：若该防具 MOD 已启用、未被冲突覆盖，且其生效 pl 槽位在 nativePC 中已就位，零写入直切！
+        let fast_path_slots = if summary.enabled
+            && !summary.partially_overridden
+            && !conflicting_ids.contains(&summary.id)
+        {
+            resolve_primary_armor_pl(summary, true).and_then(|effective_pl| {
+                let f_exists = self
+                    .game_dir
+                    .join("nativePC")
+                    .join("pl")
+                    .join("f_equip")
+                    .join(&effective_pl)
+                    .is_dir();
+                let m_exists = self
+                    .game_dir
+                    .join("nativePC")
+                    .join("pl")
+                    .join("m_equip")
+                    .join(&effective_pl)
+                    .is_dir();
+                if f_exists || m_exists {
+                    catalog.resolve_pl_input(&effective_pl).ok().map(|(_, s)| s)
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        // 2. 先经由原版干净露发槽位（如 pl003_0000）复位头发状态，同时释放上一套临时槽位占用。
+        dispatch_and_wait_ack(
+            self.app,
+            &self.plugins_dir,
+            "apply_armor",
+            Some(self.reset_slots),
+            3000,
+        )?;
+        sleep_interruptible(320, check_cancel)?;
+        self.stage_guard.cleanup_staged_resources();
+
+        // 3. 切入目标外观（已启用直切 / 未启用或冲突走 NTFS 联接零复制暂存）。
+        let target_slots = if let Some(direct_slots) = fast_path_slots {
+            direct_slots
+        } else {
+            let src_mod = build_capture_source_mod(summary)?;
+            stage_diag_mod_into_empty_slot(
+                &self.game_dir,
+                &src_mod,
+                &self.test_slot_pl,
+                &mut self.stage_guard,
+            )?;
+            self.test_slots
+        };
+
+        dispatch_and_wait_ack(
+            self.app,
+            &self.plugins_dir,
+            "apply_armor",
+            Some(target_slots),
+            3000,
+        )?;
+
+        // 4. 第一段等待：先轮询确认猎人模型真正加载现身（上半身非黑覆盖率 >= 5.5%），
+        //    彻底杜绝重型 MOD 还在播绿色加载转圈时提前拍出空地板图！
+        wait_for_hunter_visible(self.mhw_pid, check_cancel)?;
+
+        // 5. 第二段等待：猎人现身后按用户设定的稳定延迟（默认 1000ms）等待 4K 贴图 MIP 与布料物理稳定。
+        sleep_interruptible(settle_delay_ms, check_cancel)?;
+
+        // 6. 第三段守卫：采样平稳正面站姿帧（并强制过滤任何空帧）。
+        let best_frame = capture_calm_hunter_frame(self.mhw_pid, check_cancel)?;
+
+        // 6. 自动裁切右侧猎人全身 3:4 棚拍立绘，并原子写入高清图 + 列表缩略图。
+        let portrait = studio_capture::crop_hunter_portrait(&best_frame);
+        let full_png = studio_capture::encode_downscaled_png(&portrait, COVER_FULL_MAX_WIDTH);
+        let thumb_png = studio_capture::encode_downscaled_png(&portrait, COVER_THUMB_MAX_WIDTH);
+        let (full_w, full_h) = read_png_dimensions(&full_png);
+
+        let full_path = self.thumbs_dir.join(format!("{mod_id}.png"));
+        let thumb_path = self.thumbs_dir.join(format!("{mod_id}.thumb.png"));
+        write_bytes_atomically(&full_path, &full_png)?;
+        write_bytes_atomically(&thumb_path, &thumb_png)?;
+
+        let captured_at_ms = file_modified_ms(&full_path);
+        Ok(StudioPreviewCoverEntry {
+            mod_id: mod_id.to_string(),
+            captured_at_ms,
+            width: full_w,
+            height: full_h,
+            thumb_data_url: studio_capture::png_to_data_url(&thumb_png),
+            file_path: full_path.to_string_lossy().into_owned(),
+        })
+    }
+}
+
+impl Drop for StudioShootSession<'_> {
+    fn drop(&mut self) {
+        // 先切回原始外观并解锁站姿，再彻底删除本次新建的临时槽位与 NTFS 目录联接。
+        if self.stance_locked_by_session {
+            let _ = dispatch_command(self.app, "unlock_idle_stance", None);
+        }
+        let _ = dispatch_and_wait_ack(self.app, &self.plugins_dir, "restore", None, 1500)
+            .or_else(|_| dispatch_command(self.app, "restore", None).map(|_| ()));
+        thread::sleep(Duration::from_millis(120));
+        self.stage_guard.cleanup_staged_resources();
+    }
+}
+
+fn sleep_interruptible(total_ms: u64, check_cancel: bool) -> Result<(), String> {
+    if !check_cancel {
+        thread::sleep(Duration::from_millis(total_ms));
+        return Ok(());
+    }
+    let mut remaining = total_ms;
+    while remaining > 0 {
+        if STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+            return Err("用户已取消批量拍摄。".to_string());
+        }
+        let step = remaining.min(60);
+        thread::sleep(Duration::from_millis(step));
+        remaining -= step;
+    }
+    Ok(())
+}
+
+fn normalize_settle_delay_ms(raw: Option<u64>) -> u64 {
+    raw.unwrap_or(DEFAULT_CAPTURE_SETTLE_DELAY_MS)
+        .clamp(MIN_CAPTURE_SETTLE_DELAY_MS, MAX_CAPTURE_SETTLE_DELAY_MS)
+}
+
+/// 轮询等待 MHW 完成换装流式加载并重新渲染出猎人实体（避免拍到空地板 + 绿色加载转圈）。
+fn wait_for_hunter_visible(pid: u32, check_cancel: bool) -> Result<(), String> {
+    // 换装命令刚下发后留 180ms 让引擎先进入模型刷新流程，避免误把上一套尚未隐藏的旧帧当成新模型已就绪。
+    sleep_interruptible(180, check_cancel)?;
+    let deadline = Instant::now() + Duration::from_millis(HUNTER_SPAWN_TIMEOUT_MS);
+    while Instant::now() < deadline {
+        let frame = studio_capture::capture_window_by_pid(pid)?;
+        if studio_capture::measure_hunter_upper_body_coverage(&frame) >= HUNTER_VISIBLE_MIN_COVERAGE
+        {
+            return Ok(());
+        }
+        sleep_interruptible(120, check_cancel)?;
+    }
+    Ok(())
+}
+
+/// 连续采样猎人区域帧差，确保抓到人物已加载且站定、无大幅甩头/弯腰动作的清晰帧。
+fn capture_calm_hunter_frame(pid: u32, check_cancel: bool) -> Result<CapturedFrame, String> {
+    let mut prev = studio_capture::capture_window_by_pid(pid)?;
+    let mut best_frame = prev.clone();
+    let mut best_visible =
+        studio_capture::measure_hunter_upper_body_coverage(&prev) >= HUNTER_VISIBLE_MIN_COVERAGE;
+    let mut best_motion = f64::MAX;
+
+    for attempt in 0..6 {
+        sleep_interruptible(if attempt == 0 { 160 } else { 200 }, check_cancel)?;
+        let curr = studio_capture::capture_window_by_pid(pid)?;
+        let curr_visible = studio_capture::measure_hunter_upper_body_coverage(&curr)
+            >= HUNTER_VISIBLE_MIN_COVERAGE;
+        if !curr_visible {
+            prev = curr;
+            continue;
+        }
+        let motion = studio_capture::compare_frames_hunter_zone(&prev, &curr).changed_pixel_percent;
+        if !best_visible || motion < best_motion {
+            best_visible = true;
+            best_motion = motion;
+            best_frame = curr.clone();
+        }
+        if motion <= 1.8 {
+            return Ok(curr);
+        }
+        prev = curr;
+    }
+    Ok(best_frame)
+}
+
+/// 判断该 MOD 是否为可实机拍摄的防具外观 MOD，并返回其主防具 `pl` 编号。
+fn resolve_primary_armor_pl(summary: &InstalledModSummary, use_effective: bool) -> Option<String> {
+    let list = if use_effective && !summary.model_replacements.is_empty() {
+        &summary.model_replacements
+    } else {
+        &summary.original_model_replacements
+    };
+    let best_rep = list
+        .iter()
+        .filter(|r| r.model_kind == "armor" && r.model_id.to_ascii_lowercase().starts_with("pl"))
+        .max_by_key(|r| {
+            let has_body = r
+                .affected_parts
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case("body"))
+                || r.matched_files
+                    .iter()
+                    .any(|f| f.replace('\\', "/").to_ascii_lowercase().contains("/body/"));
+            (has_body, r.affected_parts.len(), r.matched_files.len())
+        })?;
+    Some(best_rep.model_id.to_ascii_lowercase())
+}
+
+fn build_capture_source_mod(summary: &InstalledModSummary) -> Result<DiagSourceMod, String> {
+    let has_equip_mod3 = summary.files.iter().any(|f| {
+        let p = f
+            .deploy_relative_path
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        (p.contains("pl/f_equip/pl") || p.contains("pl/m_equip/pl")) && p.ends_with(".mod3")
+    });
+    if !has_equip_mod3 {
+        return Err(
+            "非防具外观模型 MOD（未检测到防具 .mod3 文件，暂仅支持防具实机拍摄）。".to_string(),
+        );
+    }
+    let source_pl = resolve_primary_armor_pl(summary, false)
+        .ok_or_else(|| "未识别到该 MOD 的防具 pl 槽位，无法自动改绑拍摄。".to_string())?;
+    let files: Vec<(String, String)> = summary
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.library_relative_path.clone(),
+                f.deploy_relative_path.clone(),
+            )
+        })
+        .collect();
+    if files.is_empty() {
+        return Err("该 MOD 文件列表为空，无法拍摄。".to_string());
+    }
+    Ok(DiagSourceMod {
+        name: summary.name.clone(),
+        source_pl,
+        source_root: PathBuf::from(&summary.mod_path),
+        files,
+        replacements: summary.original_model_replacements.clone(),
+    })
+}
+
+/// 切片 B2：为单个防具 MOD 自动在 MHW 选档界面实机换装、抓图裁切立绘并缓存封面（拍完自动清理并还原外观）。
+pub fn capture_mod_studio_preview(
+    app: &tauri::AppHandle,
+    mod_id: &str,
+    settle_delay_ms: Option<u64>,
+) -> Result<StudioPreviewCoverEntry, String> {
+    let mod_id = validate_cover_mod_id(mod_id)?;
+    let _busy = StudioBusyGuard::acquire()?;
+    let settle_ms = normalize_settle_delay_ms(settle_delay_ms);
+
+    let installed = mod_library::list_installed_mods_cached(app)?;
+    let summary = installed
+        .mods
+        .iter()
+        .find(|m| m.id == mod_id)
+        .cloned()
+        .ok_or_else(|| format!("未在 MOD 库中找到指定 MOD：{mod_id}"))?;
+
+    // 单套拍摄无需依赖外部冲突列表，若担心已启用冲突仅在 `partially_overridden == false` 且无其他启用 MOD 共享文件时走直切。
+    let conflicting_ids = compute_enabled_conflicting_mod_ids(&installed.mods);
+    let mut session = StudioShootSession::begin(app)?;
+    session.capture_mod(&summary, &conflicting_ids, settle_ms, false)
+}
+
+/// 切片 B3：按队列批量为多套防具 MOD 拍摄实机封面，全程实时推送进度事件，支持随时取消并保证安全回滚。
+pub fn capture_batch_mod_studio_previews(
+    app: &tauri::AppHandle,
+    request: StudioBatchCaptureRequest,
+) -> Result<StudioBatchCaptureSummary, String> {
+    let _busy = StudioBusyGuard::acquire()?;
+    STUDIO_BATCH_CANCEL.store(false, Ordering::Release);
+
+    let batch_start = Instant::now();
+    let installed = mod_library::list_installed_mods_cached(app)?;
+    let by_id: HashMap<&str, &InstalledModSummary> =
+        installed.mods.iter().map(|m| (m.id.as_str(), m)).collect();
+
+    // 去重并过滤出真实存在的防具 MOD（若传入空数组则默认扫描全库所有防具 MOD）。
+    let mut seen = HashSet::new();
+    let target_mods: Vec<InstalledModSummary> = if request.mod_ids.is_empty() {
+        installed
+            .mods
+            .iter()
+            .filter(|m| resolve_primary_armor_pl(m, false).is_some())
+            .cloned()
+            .collect()
+    } else {
+        request
+            .mod_ids
+            .iter()
+            .filter(|id| seen.insert((*id).clone()))
+            .filter_map(|id| by_id.get(id.as_str()).map(|m| (*m).clone()))
+            .collect()
+    };
+
+    if target_mods.is_empty() {
+        return Err("没有可拍摄的防具 MOD。".to_string());
+    }
+
+    let thumbs_dir = preview_thumbs_dir()?;
+    let existing_cover_ids: HashSet<String> = fs::read_dir(&thumbs_dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| {
+                    e.file_name()
+                        .to_str()
+                        .and_then(|n| n.strip_suffix(".thumb.png"))
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let conflicting_ids = compute_enabled_conflicting_mod_ids(&installed.mods);
+    let settle_ms = normalize_settle_delay_ms(request.settle_delay_ms);
+    let total = target_mods.len();
+    let mut completed = 0usize;
+    let mut succeeded = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    let mut cancelled = false;
+    let mut failed_items = Vec::new();
+
+    let emit_progress = |progress: StudioBatchCaptureProgress| {
+        let _ = app.emit(BATCH_PROGRESS_EVENT_NAME, progress);
+    };
+
+    emit_progress(StudioBatchCaptureProgress {
+        running: true,
+        cancelled: false,
+        total,
+        completed: 0,
+        succeeded: 0,
+        skipped: 0,
+        failed: 0,
+        current_mod_id: None,
+        current_mod_name: Some("正在初始化实机棚拍会话…".to_string()),
+        latest_cover: None,
+        last_error: None,
+    });
+
+    // 仅在真正有至少 1 套未跳过 MOD 时启动游戏会话，避免全部已跳过还闪切角色外观。
+    let mut session: Option<StudioShootSession<'_>> = None;
+
+    for summary in &target_mods {
+        if STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+            cancelled = true;
+            break;
+        }
+
+        if request.skip_existing && existing_cover_ids.contains(&summary.id) {
+            skipped += 1;
+            completed += 1;
+            emit_progress(StudioBatchCaptureProgress {
+                running: true,
+                cancelled: false,
+                total,
+                completed,
+                succeeded,
+                skipped,
+                failed,
+                current_mod_id: Some(summary.id.clone()),
+                current_mod_name: Some(summary.name.clone()),
+                latest_cover: None,
+                last_error: None,
+            });
+            continue;
+        }
+
+        if session.is_none() {
+            match StudioShootSession::begin(app) {
+                Ok(s) => session = Some(s),
+                Err(err) => {
+                    emit_progress(StudioBatchCaptureProgress {
+                        running: false,
+                        cancelled: false,
+                        total,
+                        completed,
+                        succeeded,
+                        skipped,
+                        failed,
+                        current_mod_id: None,
+                        current_mod_name: None,
+                        latest_cover: None,
+                        last_error: Some(err.clone()),
+                    });
+                    return Err(err);
+                }
+            }
+        }
+
+        emit_progress(StudioBatchCaptureProgress {
+            running: true,
+            cancelled: false,
+            total,
+            completed,
+            succeeded,
+            skipped,
+            failed,
+            current_mod_id: Some(summary.id.clone()),
+            current_mod_name: Some(summary.name.clone()),
+            latest_cover: None,
+            last_error: None,
+        });
+
+        let active_session = session.as_mut().expect("studio session initialized");
+        match active_session.capture_mod(summary, &conflicting_ids, settle_ms, true) {
+            Ok(cover) => {
+                succeeded += 1;
+                completed += 1;
+                emit_progress(StudioBatchCaptureProgress {
+                    running: true,
+                    cancelled: false,
+                    total,
+                    completed,
+                    succeeded,
+                    skipped,
+                    failed,
+                    current_mod_id: Some(summary.id.clone()),
+                    current_mod_name: Some(summary.name.clone()),
+                    latest_cover: Some(cover),
+                    last_error: None,
+                });
+            }
+            Err(reason) => {
+                if STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+                    cancelled = true;
+                    break;
+                }
+                failed += 1;
+                completed += 1;
+                failed_items.push(StudioBatchCaptureFailure {
+                    mod_id: summary.id.clone(),
+                    mod_name: summary.name.clone(),
+                    reason: reason.clone(),
+                });
+                emit_progress(StudioBatchCaptureProgress {
+                    running: true,
+                    cancelled: false,
+                    total,
+                    completed,
+                    succeeded,
+                    skipped,
+                    failed,
+                    current_mod_id: Some(summary.id.clone()),
+                    current_mod_name: Some(summary.name.clone()),
+                    latest_cover: None,
+                    last_error: Some(format!("「{}」拍摄失败：{reason}", summary.name)),
+                });
+            }
+        }
+    }
+
+    // 显式释放会话，确保在返回汇总与结束事件前已完成外观还原、站姿解锁、临时槽位及 NTFS 联接清理。
+    drop(session);
+
+    emit_progress(StudioBatchCaptureProgress {
+        running: false,
+        cancelled,
+        total,
+        completed,
+        succeeded,
+        skipped,
+        failed,
+        current_mod_id: None,
+        current_mod_name: None,
+        latest_cover: None,
+        last_error: None,
+    });
+
+    Ok(StudioBatchCaptureSummary {
+        total,
+        succeeded,
+        skipped,
+        failed,
+        cancelled,
+        elapsed_ms: batch_start.elapsed().as_millis() as u64,
+        failed_items,
+    })
+}
+
+/// 统计当前已启用 MOD 中存在文件路径重叠的 MOD ID，避免已启用快速通道受冲突覆盖干扰。
+fn compute_enabled_conflicting_mod_ids(mods: &[InstalledModSummary]) -> HashSet<String> {
+    let mut owners: HashMap<String, Vec<&str>> = HashMap::new();
+    for m in mods.iter().filter(|m| m.enabled) {
+        for f in &m.files {
+            let key = f
+                .deploy_relative_path
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            owners.entry(key).or_default().push(m.id.as_str());
+        }
+    }
+    let mut conflicting = HashSet::new();
+    for ids in owners.values() {
+        if ids.len() > 1 {
+            for &id in ids {
+                conflicting.insert(id.to_string());
+            }
+        }
+    }
+    conflicting
 }
 
 // ============================================================================
@@ -1202,6 +2105,26 @@ fn pick_clean_hair_reset_pl(game_dir: &Path) -> Result<String, String> {
     Ok("pl003_0000".to_string())
 }
 
+/// 检查目录内是否真正存在任意文件（空残留文件夹视为空闲，避免因上次卸载留下的空目录误判占用）。
+fn dir_contains_any_file(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            return true;
+        }
+        if path.is_dir() && dir_contains_any_file(&path) {
+            return true;
+        }
+    }
+    false
+}
+
 fn pick_empty_armor_slot(
     game_dir: &Path,
     catalog: &ArmorPlCatalog,
@@ -1225,23 +2148,37 @@ fn pick_empty_armor_slot(
             || pl.starts_with("pl132")
             || pl.starts_with("pl133")
     };
+    let is_slot_unoccupied = |pl: &str| {
+        !dir_contains_any_file(&f_equip.join(pl)) && !dir_contains_any_file(&m_equip.join(pl))
+    };
 
-    // 严格只从 5 部位（头/身/手/腰/脚）全部齐全的完整套装中挑选，绝不再选单头部饰品。
-    let preferred_full_sets = [
+    // 第一优先级：严格优先选择「大师位（Master Rank）」5 部位齐全的未占用标准外观，
+    // 避开上下位部分外观自带的着色/偏色 Bug（如部分上位装备的默认染色通道异常）。
+    for pl in &catalog.master_rank_full_set_pl_codes {
+        if is_excluded_special(pl) {
+            continue;
+        }
+        if is_slot_unoccupied(pl) {
+            return Ok(pl.clone());
+        }
+    }
+
+    // 第二优先级（兜底）：仅当所有大师位标准槽位均被占用时，回退至其余 5 部位齐全的常规未占用外观。
+    let fallback_full_sets = [
+        "pl121_0000",
         "pl027_0010",
         "pl057_0000",
         "pl057_0010",
-        "pl121_0000",
         "pl019_0000",
     ];
-    for pl in preferred_full_sets {
+    for pl in fallback_full_sets {
         if is_excluded_special(pl) {
             continue;
         }
         if !catalog.full_set_pl_codes.iter().any(|code| code == pl) {
             continue;
         }
-        if !f_equip.join(pl).exists() && !m_equip.join(pl).exists() {
+        if is_slot_unoccupied(pl) {
             return Ok(pl.to_string());
         }
     }
@@ -1249,7 +2186,7 @@ fn pick_empty_armor_slot(
         if is_excluded_special(pl) {
             continue;
         }
-        if !f_equip.join(pl).exists() && !m_equip.join(pl).exists() {
+        if is_slot_unoccupied(pl) {
             return Ok(pl.clone());
         }
     }
@@ -1660,16 +2597,26 @@ fn stage_diag_mod_into_empty_slot(
         .join("pl")
         .join("m_equip")
         .join(target_pl);
-    if f_target_dir.exists() || m_target_dir.exists() {
+    if dir_contains_any_file(&f_target_dir) || dir_contains_any_file(&m_target_dir) {
         return Err(format!(
             "安全中止：目标临时槽位 {target_pl} 已存在文件，拒绝覆写。"
         ));
     }
 
     let (groups, _) = model_remap::build_model_remap_groups(&src_mod.replacements, &[])?;
-    let selections: Vec<ModelRemapSelection> = groups
+    // 某些合集包可能同时包含多套防具分组；仅挑选最主要的一套（优先匹配 source_pl）改绑到空槽位，避免自冲突。
+    let primary_group = groups
         .iter()
         .filter(|g| g.model_kind == "armor")
+        .max_by_key(|g| {
+            let matches_source = g
+                .source_model_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&src_mod.source_pl));
+            (matches_source, g.source_model_ids.len())
+        });
+    let selections: Vec<ModelRemapSelection> = primary_group
+        .into_iter()
         .map(|g| ModelRemapSelection {
             group_key: g.group_key.clone(),
             target_id: format!("armor:{target_pl}"),
@@ -2200,6 +3147,39 @@ mod tests {
             assert!(fs::symlink_metadata(&link_path).is_err());
             assert!(tex_file.is_file());
         }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn prioritizes_unoccupied_master_rank_full_set_slot_including_empty_dir_stub() {
+        let base = env::temp_dir().join(format!(
+            "acumod-studio-mr-slot-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let f_equip = base.join("nativePC").join("pl").join("f_equip");
+        fs::create_dir_all(&f_equip).unwrap();
+
+        let catalog = ArmorPlCatalog::global();
+        assert!(
+            !catalog.master_rank_full_set_pl_codes.is_empty(),
+            "应从 armor-menu-order.json 解析出大师位 5 部位完整套装"
+        );
+
+        // 模拟其余大师位槽位均被文件占用，仅留 pl094_0000 为空残留目录（0 文件）
+        for pl in &catalog.master_rank_full_set_pl_codes {
+            let dir = f_equip.join(pl);
+            fs::create_dir_all(&dir).unwrap();
+            if pl != "pl094_0000" {
+                fs::write(dir.join("dummy.mrl3"), b"x").unwrap();
+            }
+        }
+
+        let picked = pick_empty_armor_slot(&base, catalog, "pl003_0000").unwrap();
+        assert_eq!(picked, "pl094_0000");
 
         let _ = fs::remove_dir_all(&base);
     }

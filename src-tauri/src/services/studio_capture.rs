@@ -337,16 +337,33 @@ pub fn capture_window_by_pid(pid: u32) -> Result<CapturedFrame, String> {
 
 /// 比较两帧在画面主体人物区域（横向 25%..85%，纵向 8%..94%）的像素差异。
 pub fn compare_frames_center(a: &CapturedFrame, b: &CapturedFrame) -> FrameDiffMetrics {
+    compare_frames_region(a, b, 25, 85, 8, 94)
+}
+
+/// 仅比较选档界面右侧猎人站立区域（横向 58%..97%，纵向 4%..95%）的帧间运动差异，
+/// 屏蔽左侧存档菜单呼吸光效与中间艾露猫动作，用于判断猎人是否处于平稳正面站姿。
+pub fn compare_frames_hunter_zone(a: &CapturedFrame, b: &CapturedFrame) -> FrameDiffMetrics {
+    compare_frames_region(a, b, 58, 97, 4, 95)
+}
+
+fn compare_frames_region(
+    a: &CapturedFrame,
+    b: &CapturedFrame,
+    x0_pct: u32,
+    x1_pct: u32,
+    y0_pct: u32,
+    y1_pct: u32,
+) -> FrameDiffMetrics {
     if a.width == 0 || a.height == 0 || a.width != b.width || a.height != b.height {
         return FrameDiffMetrics {
             changed_pixel_percent: 100.0,
         };
     }
 
-    let x0 = (a.width * 25) / 100;
-    let x1 = ((a.width * 85) / 100).max(x0 + 1).min(a.width);
-    let y0 = (a.height * 8) / 100;
-    let y1 = ((a.height * 94) / 100).max(y0 + 1).min(a.height);
+    let x0 = (a.width * x0_pct) / 100;
+    let x1 = ((a.width * x1_pct) / 100).max(x0 + 1).min(a.width);
+    let y0 = (a.height * y0_pct) / 100;
+    let y1 = ((a.height * y1_pct) / 100).max(y0 + 1).min(a.height);
 
     // 抽样加速，保持精确度同时避免 4K 下耗时。
     let step = ((a.width / 480).max(1)) as usize;
@@ -378,6 +395,127 @@ pub fn compare_frames_center(a: &CapturedFrame, b: &CapturedFrame) -> FrameDiffM
     let changed_pixel_percent = (changed as f64 / sampled as f64) * 100.0;
     FrameDiffMetrics {
         changed_pixel_percent,
+    }
+}
+
+/// 检测选档界面右侧猎人上半身区域（`x: 65%..92%`, `y: 12%..72%`，完全避开底部木地板、左侧艾露猫与加载绿圈）的非黑像素占比。
+/// 当模型仍在加载中（空黑背景 + 绿色转圈）时，该值通常 `< 1.5%`；猎人模型加载完成后会跃升至 `15% ~ 65%`，
+/// 可彻底杜绝在模型尚未出现时提前抓到空地板图。
+pub fn measure_hunter_upper_body_coverage(frame: &CapturedFrame) -> f64 {
+    let w = frame.width;
+    let h = frame.height;
+    if w < 64 || h < 64 || frame.rgba.len() < (w as usize) * (h as usize) * 4 {
+        return 0.0;
+    }
+    let x0 = (w * 65) / 100;
+    let x1 = ((w * 92) / 100).max(x0 + 1).min(w);
+    let y0 = (h * 12) / 100;
+    let y1 = ((h * 72) / 100).max(y0 + 1).min(h);
+    let step = ((w / 320).max(1)) as usize;
+    let stride = (w as usize) * 4;
+
+    let mut sampled = 0u64;
+    let mut visible = 0u64;
+    for y in (y0 as usize..y1 as usize).step_by(step) {
+        let row = y * stride;
+        for x in (x0 as usize..x1 as usize).step_by(step) {
+            let i = row + x * 4;
+            let r = frame.rgba[i];
+            let g = frame.rgba[i + 1];
+            let b = frame.rgba[i + 2];
+            sampled += 1;
+            // 排除纯黑背景与 MHW 荧光绿加载转圈像素
+            let is_loading_spinner_green = g > 140 && r < 70 && b < 70;
+            if !is_loading_spinner_green && (r > 16 || g > 16 || b > 16) {
+                visible += 1;
+            }
+        }
+    }
+    if sampled == 0 {
+        return 0.0;
+    }
+    (visible as f64 / sampled as f64) * 100.0
+}
+
+/// 从 MHW 选档界面整屏截图中自动裁切右侧猎人全身 2:3 棚拍立绘区域。
+///
+/// 做法：仅在猎人躯干核心区（`x: 68%..88%`, `y: 12%..88%`）按亮度加权估算人物中心 `center_x`
+/// （避免背上长武器或左侧艾露猫拉偏质心），再以 `center_x` 为正中心裁出高 91%、宽高比 2:3 的全身立绘，
+/// 兼顾人物严格居中、右侧无多余黑边且艾露猫不入镜。
+pub fn crop_hunter_portrait(frame: &CapturedFrame) -> CapturedFrame {
+    let w = frame.width;
+    let h = frame.height;
+    if w < 64 || h < 64 || frame.rgba.len() < (w as usize) * (h as usize) * 4 {
+        return frame.clone();
+    }
+
+    let crop_h = ((h * 91) / 100).max(64).min(h);
+    let crop_w = ((crop_h * 2) / 3).max(48).min(w);
+    let y0 = ((h * 4) / 100).min(h.saturating_sub(crop_h));
+
+    // 仅扫描猎人躯干核心区计算水平质心，防止两侧长武器或左侧艾露猫拉偏居中位置。
+    let scan_x0 = (w * 68) / 100;
+    let scan_x1 = ((w * 88) / 100).max(scan_x0 + 1).min(w);
+    let scan_y0 = (h * 12) / 100;
+    let scan_y1 = ((h * 88) / 100).max(scan_y0 + 1).min(h);
+    let step = ((w / 320).max(1)) as usize;
+    let stride = (w as usize) * 4;
+
+    let mut weighted_x = 0u64;
+    let mut total_weight = 0u64;
+    for y in (scan_y0 as usize..scan_y1 as usize).step_by(step) {
+        let row = y * stride;
+        for x in (scan_x0 as usize..scan_x1 as usize).step_by(step) {
+            let i = row + x * 4;
+            let lum = (frame.rgba[i] as u32)
+                .max(frame.rgba[i + 1] as u32)
+                .max(frame.rgba[i + 2] as u32);
+            if lum > 22 {
+                let weight = (lum - 22) as u64;
+                weighted_x += (x as u64) * weight;
+                total_weight += weight;
+            }
+        }
+    }
+
+    let center_x = if total_weight > 0 {
+        (weighted_x / total_weight) as u32
+    } else {
+        (w * 77) / 100
+    };
+
+    // 仅阻止越过 59%（左侧艾露猫主体区），2:3 画幅下 `center_x - crop_w/2` 约落在 60%，确保猎人 50% 严格居中。
+    let preferred_min_x = (w * 59) / 100;
+    let max_x0 = w.saturating_sub(crop_w);
+    let min_x0 = preferred_min_x.min(max_x0);
+    let desired_x0 = center_x.saturating_sub(crop_w / 2);
+    let x0 = desired_x0.clamp(min_x0, max_x0);
+
+    let mut cropped = Vec::with_capacity((crop_w as usize) * (crop_h as usize) * 4);
+    let mut non_black = 0usize;
+    let total_pixels = (crop_w as usize) * (crop_h as usize);
+    for dy in 0..(crop_h as usize) {
+        let src_row = ((y0 as usize) + dy) * stride;
+        let start = src_row + (x0 as usize) * 4;
+        let end = start + (crop_w as usize) * 4;
+        cropped.extend_from_slice(&frame.rgba[start..end]);
+    }
+    let sample_step = (total_pixels / 16_384).max(1);
+    let mut sampled = 0usize;
+    for idx in (0..total_pixels).step_by(sample_step) {
+        let base = idx * 4;
+        sampled += 1;
+        if cropped[base] > 6 || cropped[base + 1] > 6 || cropped[base + 2] > 6 {
+            non_black += 1;
+        }
+    }
+
+    CapturedFrame {
+        width: crop_w,
+        height: crop_h,
+        rgba: cropped,
+        capture_method: frame.capture_method.clone(),
+        non_black_percent: (non_black as f64 / sampled.max(1) as f64) * 100.0,
     }
 }
 
@@ -642,5 +780,43 @@ mod tests {
         };
         assert_eq!(compare_frames_center(&a, &a).changed_pixel_percent, 0.0);
         assert!(compare_frames_center(&a, &b).changed_pixel_percent > 99.0);
+    }
+
+    #[test]
+    fn crops_3_to_4_hunter_portrait_around_right_subject() {
+        let w = 640u32;
+        let h = 360u32;
+        let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        // 在右侧猎人区（x=480..540, y=40..320）绘制高亮人物块
+        for y in 40..320 {
+            for x in 480..540 {
+                let idx = (y * (w as usize) + x) * 4;
+                rgba[idx] = 220;
+                rgba[idx + 1] = 200;
+                rgba[idx + 2] = 180;
+                rgba[idx + 3] = 255;
+            }
+        }
+        let frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba,
+            capture_method: "test".to_string(),
+            non_black_percent: 10.0,
+        };
+        let portrait = crop_hunter_portrait(&frame);
+        assert_eq!(portrait.height, (h * 91) / 100);
+        assert_eq!(portrait.width, (portrait.height * 2) / 3);
+        assert!(portrait.non_black_percent > 15.0);
+        assert!(measure_hunter_upper_body_coverage(&frame) > 20.0);
+
+        let empty_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: vec![0u8; (w as usize) * (h as usize) * 4],
+            capture_method: "test".to_string(),
+            non_black_percent: 0.0,
+        };
+        assert!(measure_hunter_upper_body_coverage(&empty_frame) < 0.1);
     }
 }

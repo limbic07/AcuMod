@@ -12,8 +12,19 @@ import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
 import ModPresetPopover from "./components/ModPresetPopover.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
+import StudioCoverLightbox from "./components/StudioCoverLightbox.vue";
 import StudioPreviewPanel from "./components/StudioPreviewPanel.vue";
 import WindowTitlebar from "./components/WindowTitlebar.vue";
+import {
+  cancelStudioBatchCapture,
+  captureBatchModStudioPreviews,
+  captureModStudioPreview,
+  deleteStudioPreviewCover,
+  listenStudioBatchProgress,
+  listStudioPreviewCovers,
+  type StudioBatchCaptureProgress,
+  type StudioPreviewCoverEntry,
+} from "./api/studioPreview";
 import {
   buildBranchGroupSuggestions,
   type BranchGroupSuggestion,
@@ -2929,12 +2940,189 @@ async function confirmApplyPreset() {
   }
 }
 
+const STUDIO_SETTLE_DELAY_STORAGE_KEY = "acumod.studioSettleDelayMs";
+function loadStoredStudioSettleDelayMs(): number {
+  try {
+    const raw = window.localStorage.getItem(STUDIO_SETTLE_DELAY_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 5000) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // 忽略存储读取异常，使用默认延迟
+  }
+  return 1000;
+}
+
+const studioCovers = ref<Record<string, StudioPreviewCoverEntry>>({});
+const capturingStudioModId = ref("");
+const studioBatchProgress = ref<StudioBatchCaptureProgress | null>(null);
+const lightboxStudioMod = ref<InstalledModSummary | null>(null);
+const studioSettleDelayMs = ref<number>(loadStoredStudioSettleDelayMs());
+let stopStudioBatchProgressListener: (() => void) | null = null;
+
+function updateStudioSettleDelayMs(ms: number) {
+  const clamped = Math.max(300, Math.min(5000, Math.round(ms)));
+  studioSettleDelayMs.value = clamped;
+  try {
+    window.localStorage.setItem(STUDIO_SETTLE_DELAY_STORAGE_KEY, String(clamped));
+  } catch {
+    // 忽略持久化异常
+  }
+}
+
+const totalArmorStudioModCount = computed(
+  () =>
+    installedMods.value.filter(
+      (mod) =>
+        mod.originalModelReplacements.some(
+          (rep) => rep.modelKind === "armor" && rep.modelId.toLowerCase().startsWith("pl"),
+        ) &&
+        mod.files.some((f) => {
+          const p = f.deployRelativePath.replace(/\\/g, "/").toLowerCase();
+          return (p.includes("pl/f_equip/pl") || p.includes("pl/m_equip/pl")) && p.endsWith(".mod3");
+        }),
+    ).length,
+);
+
+const studioCoverCount = computed(() => Object.keys(studioCovers.value).length);
+
+async function loadStudioPreviewCovers() {
+  try {
+    const entries = await listStudioPreviewCovers();
+    const map: Record<string, StudioPreviewCoverEntry> = {};
+    for (const entry of entries) {
+      map[entry.modId] = entry;
+    }
+    studioCovers.value = map;
+  } catch {
+    // 封面缓存读取失败不影响传统 MOD 管理核心流程
+  }
+}
+
+async function captureSingleStudioCover(mod: InstalledModSummary) {
+  if (capturingStudioModId.value || studioBatchProgress.value?.running) {
+    return;
+  }
+  capturingStudioModId.value = mod.id;
+  modLibraryError.value = "";
+  try {
+    const entry = await captureModStudioPreview(mod.id, studioSettleDelayMs.value);
+    studioCovers.value = {
+      ...studioCovers.value,
+      [entry.modId]: entry,
+    };
+    batchOperationSummary.value = `已为「${mod.name}」拍摄实机封面（${entry.width}×${entry.height}），角色外观已还原。`;
+  } catch (error) {
+    modLibraryError.value = `实机拍封面失败：${userFacingError(error)}`;
+  } finally {
+    capturingStudioModId.value = "";
+  }
+}
+
+async function captureBatchStudioCovers(mods: InstalledModSummary[], skipExisting: boolean) {
+  if (capturingStudioModId.value || studioBatchProgress.value?.running) {
+    return;
+  }
+  if (!mods.length) {
+    return;
+  }
+  modLibraryError.value = "";
+  batchOperationSummary.value = "";
+  try {
+    const summary = await captureBatchModStudioPreviews({
+      modIds: mods.map((m) => m.id),
+      skipExisting,
+      settleDelayMs: studioSettleDelayMs.value,
+    });
+    const secs = (summary.elapsedMs / 1000).toFixed(1);
+    const statusText = summary.cancelled ? "批量实机拍摄已中止并回滚" : "批量实机拍摄完成";
+    batchOperationSummary.value = `${statusText}：成功 ${summary.succeeded} 套，跳过 ${summary.skipped} 套，失败 ${summary.failed} 套（耗时 ${secs}s，已清理临时槽位并还原角色外观）。`;
+    if (summary.failedItems.length) {
+      const sample = summary.failedItems
+        .slice(0, 2)
+        .map((item) => `${item.modName}（${item.reason}）`)
+        .join("；");
+      modLibraryError.value = `部分 MOD 拍摄失败：${sample}${summary.failedItems.length > 2 ? ` 等共 ${summary.failedItems.length} 项` : ""}`;
+    }
+  } catch (error) {
+    modLibraryError.value = `批量实机拍摄失败：${userFacingError(error)}`;
+    studioBatchProgress.value = null;
+  }
+}
+
+async function startBatchCaptureAllUncapturedArmor() {
+  const uncaptured = installedMods.value.filter(
+    (mod) =>
+      !studioCovers.value[mod.id] &&
+      mod.originalModelReplacements.some(
+        (rep) => rep.modelKind === "armor" && rep.modelId.toLowerCase().startsWith("pl"),
+      ) &&
+      mod.files.some((f) => {
+        const p = f.deployRelativePath.replace(/\\/g, "/").toLowerCase();
+        return (p.includes("pl/f_equip/pl") || p.includes("pl/m_equip/pl")) && p.endsWith(".mod3");
+      }),
+  );
+  if (!uncaptured.length) {
+    batchOperationSummary.value = "所有防具 MOD 均已拍摄实机封面。";
+    return;
+  }
+  activeView.value = "library";
+  await captureBatchStudioCovers(uncaptured, true);
+}
+
+async function cancelBatchStudioCapture() {
+  try {
+    await cancelStudioBatchCapture();
+  } catch (error) {
+    modLibraryError.value = userFacingError(error);
+  }
+}
+
+function openStudioCoverLightbox(mod: InstalledModSummary) {
+  lightboxStudioMod.value = mod;
+}
+
+async function deleteSingleStudioCover(modId: string) {
+  try {
+    await deleteStudioPreviewCover(modId);
+    const next = { ...studioCovers.value };
+    delete next[modId];
+    studioCovers.value = next;
+    if (lightboxStudioMod.value?.id === modId) {
+      lightboxStudioMod.value = null;
+    }
+  } catch (error) {
+    modLibraryError.value = userFacingError(error);
+  }
+}
+
 onMounted(() => {
   void loadAppInfo();
   void loadGameStatus();
   void loadGameTextSettings();
   void loadModLibraryStatus();
   void loadModPresets();
+  void loadStudioPreviewCovers();
+  void listenStudioBatchProgress((progress) => {
+    studioBatchProgress.value = progress.running ? progress : null;
+    if (progress.latestCover) {
+      studioCovers.value = {
+        ...studioCovers.value,
+        [progress.latestCover.modId]: progress.latestCover,
+      };
+    }
+  })
+    .then((unlisten) => {
+      if (isComponentUnmounted) {
+        unlisten();
+        return;
+      }
+      stopStudioBatchProgressListener = unlisten;
+    })
+    .catch(() => {
+      // Browser-only Vite development has no Tauri event API.
+    });
   void listenOperationProgress(updateOperationStatus)
     .then((unlisten) => {
       if (isComponentUnmounted) {
@@ -2980,6 +3168,7 @@ onBeforeUnmount(() => {
   finishConfirmation(false);
   stopDragListener?.();
   stopOperationProgressListener?.();
+  stopStudioBatchProgressListener?.();
   if (clearOperationStatusTimer) {
     clearTimeout(clearOperationStatusTimer);
   }
@@ -3136,6 +3325,12 @@ onBeforeUnmount(() => {
           <StudioPreviewPanel
             :active="activeView === 'settings'"
             :game-dir-key="gameStatus?.path"
+            :cover-count="studioCoverCount"
+            :total-armor-count="totalArmorStudioModCount"
+            :batch-running="Boolean(studioBatchProgress?.running)"
+            :settle-delay-ms="studioSettleDelayMs"
+            @update-settle-delay="updateStudioSettleDelayMs"
+            @batch-capture-uncaptured="startBatchCaptureAllUncapturedArmor"
           />
 
           <AgentSettingsPanel />
@@ -3690,6 +3885,9 @@ onBeforeUnmount(() => {
           :can-reorder="modSort === 'manual' && !reorderingModId && !isUpdatingModOrder"
           :reordering-mod-id="reorderingModId"
           :updating-branch-groups="isUpdatingBranchGroups"
+          :studio-covers="studioCovers"
+          :capturing-studio-mod-id="capturingStudioModId"
+          :studio-batch-progress="studioBatchProgress"
           @update-metadata="saveModMetadata"
           @create-category="openCategoryManager"
           @update-branch-group-category="updateBranchGroupCategory"
@@ -3702,12 +3900,25 @@ onBeforeUnmount(() => {
           @batch-uninstall="uninstallInstalledModsInBatch"
           @create-branch-group="createBranchGroupFromMods"
           @rename-branch-group="renameBranchGroup"
-           @ungroup-mods="ungroupInstalledMods"
-           @manage-remap="openRemapManager"
-           @reorder="reorderModLibraryItem"
+          @ungroup-mods="ungroupInstalledMods"
+          @manage-remap="openRemapManager"
+          @reorder="reorderModLibraryItem"
           @uninstall="uninstallInstalledMod"
+          @capture-studio-cover="captureSingleStudioCover"
+          @open-studio-cover="openStudioCoverLightbox"
+          @batch-capture-studio-covers="captureBatchStudioCovers"
+          @cancel-studio-batch-capture="cancelBatchStudioCapture"
         />
       </div>
+
+      <StudioCoverLightbox
+        :mod="lightboxStudioMod"
+        :cover="lightboxStudioMod ? studioCovers[lightboxStudioMod.id] ?? null : null"
+        :capturing="Boolean(lightboxStudioMod && capturingStudioModId === lightboxStudioMod.id)"
+        @close="lightboxStudioMod = null"
+        @recapture="captureSingleStudioCover"
+        @delete-cover="deleteSingleStudioCover"
+      />
 
       <div v-if="installedModList?.warnings.length" class="preview-block">
         <h3>MOD 库警告</h3>

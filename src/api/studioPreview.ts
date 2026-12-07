@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** 游戏进程内 `acumod_studio.dll` 实时写入的心跳与换装状态。 */
 export interface StudioLiveStatus {
@@ -10,6 +11,14 @@ export interface StudioLiveStatus {
   playerSource: string;
   currentArmorIds: [number, number, number, number, number];
   originalArmorIds: [number, number, number, number, number] | null;
+  stanceLockSupported: boolean;
+  stanceLocked: boolean;
+  currentActionSet: number;
+  currentActionId: number;
+  currentAnimId: number;
+  lockedAnimId: number;
+  currentAnimFrame: number;
+  maxAnimFrame: number;
   lastCommandId: number;
   lastCommandResult: string;
   lastError: string;
@@ -91,6 +100,67 @@ export interface StudioPreB2DiagReport {
   conclusions: string[];
 }
 
+/** 单个 MOD 已缓存的实机预览封面摘要（列表行使用 120px 3:4 缩略图）。 */
+export interface StudioPreviewCoverEntry {
+  modId: string;
+  capturedAtMs: number;
+  width: number;
+  height: number;
+  thumbDataUrl: string;
+  filePath: string;
+}
+
+/** 单个 MOD 的高清实机立绘原图（点击灯箱按需读取 540px PNG）。 */
+export interface StudioPreviewCoverFull {
+  modId: string;
+  capturedAtMs: number;
+  width: number;
+  height: number;
+  filePath: string;
+  fullDataUrl: string;
+}
+
+/** 批量实机封面拍摄请求参数。 */
+export interface StudioBatchCaptureRequest {
+  modIds: string[];
+  skipExisting: boolean;
+  /** 猎人现身后额外等待高清贴图与物理稳定的毫秒数（默认 1000ms）。 */
+  settleDelayMs?: number;
+}
+
+/** 批量拍摄单条失败记录。 */
+export interface StudioBatchCaptureFailure {
+  modId: string;
+  modName: string;
+  reason: string;
+}
+
+/** 批量拍摄实时进度事件负载（`studio-preview-batch-progress`）。 */
+export interface StudioBatchCaptureProgress {
+  running: boolean;
+  cancelled: boolean;
+  total: number;
+  completed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  currentModId: string | null;
+  currentModName: string | null;
+  latestCover: StudioPreviewCoverEntry | null;
+  lastError: string | null;
+}
+
+/** 批量实机拍摄最终汇总。 */
+export interface StudioBatchCaptureSummary {
+  total: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  cancelled: boolean;
+  elapsedMs: number;
+  failedItems: StudioBatchCaptureFailure[];
+}
+
 /** 查询当前实机预览插件安装状态与实时心跳。 */
 export function getStudioPluginStatus(): Promise<StudioPluginStatus> {
   return invoke<StudioPluginStatus>("get_studio_plugin_status");
@@ -156,4 +226,56 @@ export function studioDiagStepSettleTiming(): Promise<StudioDiagStepResult> {
 /** 分步诊断 · 清理测试槽位并还原猎人原始外观。 */
 export function studioDiagStepCleanup(): Promise<StudioDiagStepResult> {
   return invoke<StudioDiagStepResult>("studio_diag_step_cleanup");
+}
+
+/** 切换游戏内正面待机站姿锁定（方案 1，需插件 v0.2.0+ 支持）。 */
+export function setStudioIdleStanceLock(locked: boolean): Promise<StudioCommandDispatchResult> {
+  return invoke<StudioCommandDispatchResult>("set_studio_idle_stance_lock", { locked });
+}
+
+/** 获取本地已缓存的全部 MOD 实机立绘封面缩略图。 */
+export function listStudioPreviewCovers(): Promise<StudioPreviewCoverEntry[]> {
+  return invoke<StudioPreviewCoverEntry[]>("list_studio_preview_covers");
+}
+
+/** 按需读取单个 MOD 的高清实机立绘原图（用于大图灯箱预览）。 */
+export function getStudioPreviewCoverFull(modId: string): Promise<StudioPreviewCoverFull> {
+  return invoke<StudioPreviewCoverFull>("get_studio_preview_cover_full", { modId });
+}
+
+/** 删除单个 MOD 已缓存的实机封面。 */
+export function deleteStudioPreviewCover(modId: string): Promise<void> {
+  return invoke<void>("delete_studio_preview_cover", { modId });
+}
+
+/** 切片 B2：为单个防具 MOD 自动实机换装、抓图裁切立绘并缓存封面。 */
+export function captureModStudioPreview(
+  modId: string,
+  settleDelayMs?: number,
+): Promise<StudioPreviewCoverEntry> {
+  return invoke<StudioPreviewCoverEntry>("capture_mod_studio_preview", {
+    modId,
+    settleDelayMs,
+  });
+}
+
+/** 切片 B3：批量为多套防具 MOD 拍摄实机封面（实时推送进度，支持随时取消并回滚）。 */
+export function captureBatchModStudioPreviews(
+  request: StudioBatchCaptureRequest,
+): Promise<StudioBatchCaptureSummary> {
+  return invoke<StudioBatchCaptureSummary>("capture_batch_mod_studio_previews", { request });
+}
+
+/** 取消正在执行的批量实机封面拍摄并触发安全回滚。 */
+export function cancelStudioBatchCapture(): Promise<boolean> {
+  return invoke<boolean>("cancel_studio_batch_capture");
+}
+
+/** 订阅后端实时推送的批量实机拍摄进度事件。 */
+export function listenStudioBatchProgress(
+  handler: (progress: StudioBatchCaptureProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<StudioBatchCaptureProgress>("studio-preview-batch-progress", (event) => {
+    handler(event.payload);
+  });
 }

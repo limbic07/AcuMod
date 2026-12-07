@@ -22,7 +22,8 @@ defineProps<{
     | "arrowDown"
     | "filter"
     | "grip"
-    | "play";
+    | "play"
+    | "camera";
 }>();
 </script>
 
@@ -108,6 +109,10 @@ defineProps<{
     </template>
     <template v-else-if="name === 'play'">
       <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'camera'">
+      <path d="M4 8a2 2 0 0 1 2-2h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" />
+      <circle cx="12" cy="13" r="3.5" />
     </template>
   </svg>
 </template>

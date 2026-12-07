@@ -1,6 +1,7 @@
 use crate::services::studio_preview::{
-    self, StudioCommandDispatchResult, StudioDiagStepResult, StudioPluginStatus,
-    StudioPreB2DiagReport,
+    self, StudioBatchCaptureRequest, StudioBatchCaptureSummary, StudioCommandDispatchResult,
+    StudioDiagStepResult, StudioPluginStatus, StudioPreB2DiagReport, StudioPreviewCoverEntry,
+    StudioPreviewCoverFull,
 };
 
 /// 读取实机预览插件安装与实时联机状态。
@@ -111,4 +112,64 @@ pub async fn studio_diag_step_settle_timing(
 #[tauri::command]
 pub fn studio_diag_step_cleanup(app: tauri::AppHandle) -> Result<StudioDiagStepResult, String> {
     studio_preview::studio_diag_step_cleanup(&app)
+}
+
+/// 切换游戏内正面待机站姿锁定（方案 1：仅需插件 v0.2.0+ 支持）。
+#[tauri::command]
+pub fn set_studio_idle_stance_lock(
+    app: tauri::AppHandle,
+    locked: bool,
+) -> Result<StudioCommandDispatchResult, String> {
+    studio_preview::set_studio_idle_stance_lock(&app, locked)
+}
+
+/// 列出本地已拍摄缓存的全部 MOD 实机立绘封面缩略图。
+#[tauri::command]
+pub fn list_studio_preview_covers() -> Result<Vec<StudioPreviewCoverEntry>, String> {
+    studio_preview::list_studio_preview_covers()
+}
+
+/// 按需读取单个 MOD 的高清实机立绘封面（用于大图灯箱）。
+#[tauri::command]
+pub fn get_studio_preview_cover_full(mod_id: String) -> Result<StudioPreviewCoverFull, String> {
+    studio_preview::get_studio_preview_cover_full(&mod_id)
+}
+
+/// 删除单个 MOD 已缓存的实机立绘封面。
+#[tauri::command]
+pub fn delete_studio_preview_cover(mod_id: String) -> Result<(), String> {
+    studio_preview::delete_studio_preview_cover(&mod_id)
+}
+
+/// 切片 B2：在后台线程中为单个防具 MOD 自动实机换装、抓图裁切立绘并缓存封面。
+#[tauri::command]
+pub async fn capture_mod_studio_preview(
+    app: tauri::AppHandle,
+    mod_id: String,
+    settle_delay_ms: Option<u64>,
+) -> Result<StudioPreviewCoverEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        studio_preview::capture_mod_studio_preview(&app, &mod_id, settle_delay_ms)
+    })
+    .await
+    .map_err(|error| format!("单 MOD 实机拍摄线程异常终止：{error}"))?
+}
+
+/// 切片 B3：在后台线程中批量为多套防具 MOD 拍摄实机立绘封面，实时推送进度并保证取消回滚安全。
+#[tauri::command]
+pub async fn capture_batch_mod_studio_previews(
+    app: tauri::AppHandle,
+    request: StudioBatchCaptureRequest,
+) -> Result<StudioBatchCaptureSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        studio_preview::capture_batch_mod_studio_previews(&app, request)
+    })
+    .await
+    .map_err(|error| format!("批量实机拍摄线程异常终止：{error}"))?
+}
+
+/// 中止正在执行的批量实机封面拍摄队列，触发安全回滚。
+#[tauri::command]
+pub fn cancel_studio_batch_capture() -> Result<bool, String> {
+    studio_preview::cancel_studio_batch_capture()
 }

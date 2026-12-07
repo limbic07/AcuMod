@@ -7,6 +7,10 @@ import type {
   ModMetadataPatch,
   ModelReplacement,
 } from "../api/modLibrary";
+import type {
+  StudioBatchCaptureProgress,
+  StudioPreviewCoverEntry,
+} from "../api/studioPreview";
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
 import { compareNaturalText } from "../domain/textSort";
@@ -46,6 +50,9 @@ const props = defineProps<{
   reorderingModId: string;
   activeBatchAction: string;
   updatingBranchGroups: boolean;
+  studioCovers: Record<string, StudioPreviewCoverEntry>;
+  capturingStudioModId: string;
+  studioBatchProgress: StudioBatchCaptureProgress | null;
 }>();
 
 const emit = defineEmits<{
@@ -65,6 +72,10 @@ const emit = defineEmits<{
   createBranchGroup: [mods: InstalledModSummary[]];
   renameBranchGroup: [group: ModBranchGroup, name: string];
   ungroupMods: [mods: InstalledModSummary[]];
+  captureStudioCover: [mod: InstalledModSummary];
+  openStudioCover: [mod: InstalledModSummary];
+  batchCaptureStudioCovers: [mods: InstalledModSummary[], skipExisting: boolean];
+  cancelStudioBatchCapture: [];
 }>();
 
 const editingCell = ref<{ modId: string; field: EditableField } | null>(null);
@@ -111,6 +122,32 @@ const someVisibleModsSelected = computed(
 const selectedGroupedMods = computed(() =>
   selectedMods.value.filter((mod) => branchGroupByModId.value.has(mod.id)),
 );
+
+/** 判断 MOD 是否属于支持实机拍摄的防具外观 MOD。 */
+function isArmorStudioCaptureEligible(mod: InstalledModSummary) {
+  return (
+    mod.originalModelReplacements.some(
+      (rep) => rep.modelKind === "armor" && rep.modelId.toLowerCase().startsWith("pl"),
+    ) &&
+    mod.files.some((f) => {
+      const p = f.deployRelativePath.replace(/\\/g, "/").toLowerCase();
+      return (p.includes("pl/f_equip/pl") || p.includes("pl/m_equip/pl")) && p.endsWith(".mod3");
+    })
+  );
+}
+
+const selectedArmorCaptureMods = computed(() =>
+  selectedMods.value.filter((mod) => isArmorStudioCaptureEligible(mod)),
+);
+const visibleUncapturedArmorMods = computed(() =>
+  props.mods.filter((mod) => isArmorStudioCaptureEligible(mod) && !props.studioCovers[mod.id]),
+);
+const studioBatchRunning = computed(() => Boolean(props.studioBatchProgress?.running));
+const studioBatchPercent = computed(() => {
+  const p = props.studioBatchProgress;
+  if (!p || p.total <= 0) return 0;
+  return Math.min(100, Math.round((p.completed / p.total) * 100));
+});
 
 function branchGroupForMod(mod: InstalledModSummary) {
   return branchGroupByModId.value.get(mod.id) ?? null;
@@ -741,7 +778,9 @@ function isRowActionDisabled() {
       props.activeModAction ||
       props.metadataSavingModId ||
       props.reorderingModId ||
-      props.updatingBranchGroups,
+      props.updatingBranchGroups ||
+      props.capturingStudioModId ||
+      props.studioBatchProgress?.running,
   );
 }
 
@@ -826,6 +865,28 @@ watch(
         </button>
         <button
           type="button"
+          class="batch-action-button studio-capture-batch-btn"
+          v-if="selectedArmorCaptureMods.length"
+          :disabled="isRowActionDisabled()"
+          title="在运行中的 MHW 选档界面依次换装并拍摄选中防具的高清实机立绘封面"
+          @click="$emit('batchCaptureStudioCovers', selectedArmorCaptureMods, false)"
+        >
+          <UiIcon name="camera" />
+          <span>拍实机封面 {{ selectedArmorCaptureMods.length }} 项</span>
+        </button>
+        <button
+          type="button"
+          class="batch-action-button studio-capture-batch-btn"
+          v-else-if="visibleUncapturedArmorMods.length"
+          :disabled="isRowActionDisabled()"
+          title="自动跳过已有封面，依次在 MHW 选档界面拍摄当前列表里未拍封面的全部防具 MOD"
+          @click="$emit('batchCaptureStudioCovers', visibleUncapturedArmorMods, true)"
+        >
+          <UiIcon name="camera" />
+          <span>一键补拍防具封面 ({{ visibleUncapturedArmorMods.length }})</span>
+        </button>
+        <button
+          type="button"
           class="batch-action-button danger"
           :disabled="!selectedMods.length || isRowActionDisabled()"
           @click="$emit('batchUninstall', selectedMods)"
@@ -842,6 +903,40 @@ watch(
           清空选择
         </button>
       </div>
+    </div>
+
+    <div v-if="studioBatchRunning && props.studioBatchProgress" class="studio-batch-banner">
+      <div class="studio-batch-banner-top">
+        <div class="studio-batch-banner-info">
+          <UiIcon name="loader" class="spinning-icon" />
+          <strong>
+            正在批量实机拍封面（{{ props.studioBatchProgress.completed }} /
+            {{ props.studioBatchProgress.total }}，{{ studioBatchPercent }}%）
+          </strong>
+          <span v-if="props.studioBatchProgress.currentModName" class="studio-batch-current-name">
+            · {{ props.studioBatchProgress.currentModName }}
+          </span>
+        </div>
+        <div class="studio-batch-banner-right">
+          <span class="studio-batch-counters">
+            成功 {{ props.studioBatchProgress.succeeded }} · 跳过
+            {{ props.studioBatchProgress.skipped }} · 失败 {{ props.studioBatchProgress.failed }}
+          </span>
+          <button
+            type="button"
+            class="studio-batch-cancel-btn"
+            @click="$emit('cancelStudioBatchCapture')"
+          >
+            中止并回滚
+          </button>
+        </div>
+      </div>
+      <div class="studio-batch-track">
+        <div class="studio-batch-fill" :style="{ width: `${studioBatchPercent}%` }"></div>
+      </div>
+      <p v-if="props.studioBatchProgress.lastError" class="studio-batch-last-error">
+        {{ props.studioBatchProgress.lastError }}
+      </p>
     </div>
 
     <div ref="modTableScroll" class="mod-table-scroll">
@@ -1161,6 +1256,21 @@ watch(
 
             <td class="mod-name">
               <div class="name-editor">
+                <button
+                  v-if="props.studioCovers[mod.id]"
+                  type="button"
+                  class="studio-cover-thumb-btn"
+                  :title="`点击查看「${mod.name}」高清实机立绘封面`"
+                  :aria-label="`查看 ${mod.name} 实机封面`"
+                  @click.stop="$emit('openStudioCover', mod)"
+                >
+                  <img
+                    :src="props.studioCovers[mod.id].thumbDataUrl"
+                    :alt="mod.name"
+                    class="studio-cover-thumb-img"
+                    loading="lazy"
+                  />
+                </button>
                 <input
                   v-if="isEditing(mod, 'name')"
                   ref="editingInputs"
@@ -1317,6 +1427,38 @@ watch(
 
             <td class="mod-actions">
               <div class="mod-action-buttons">
+                <button
+                  v-if="isArmorStudioCaptureEligible(mod)"
+                  type="button"
+                  class="icon-button studio-camera-btn"
+                  :class="{
+                    busy: props.capturingStudioModId === mod.id,
+                    'has-cover': Boolean(props.studioCovers[mod.id]),
+                  }"
+                  :disabled="isRowActionDisabled()"
+                  :aria-label="
+                    props.capturingStudioModId === mod.id
+                      ? '正在拍摄实机封面'
+                      : props.studioCovers[mod.id]
+                        ? '重拍实机封面'
+                        : '拍摄实机封面'
+                  "
+                  :data-tooltip="
+                    props.capturingStudioModId === mod.id
+                      ? '正在拍摄实机封面'
+                      : props.studioCovers[mod.id]
+                        ? '重拍实机封面'
+                        : '拍实机封面'
+                  "
+                  @click="$emit('captureStudioCover', mod)"
+                >
+                  <UiIcon
+                    v-if="props.capturingStudioModId === mod.id"
+                    class="spinning-icon"
+                    name="loader"
+                  />
+                  <UiIcon v-else name="camera" />
+                </button>
                 <button
                   type="button"
                   class="icon-button"
@@ -1756,7 +1898,7 @@ watch(
 }
 
 .actions-column {
-  width: 110px;
+  width: 142px;
 }
 
 .mod-table th,
@@ -2849,6 +2991,125 @@ watch(
   border-color: var(--ui-border-strong);
   color: var(--ui-muted);
   background: #151517;
+}
+
+.studio-cover-thumb-btn {
+  flex: none;
+  width: 34px;
+  height: 50px;
+  margin-right: 8px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 5px;
+  background: #07090d;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.studio-cover-thumb-btn:hover,
+.studio-cover-thumb-btn:focus-visible {
+  transform: scale(1.08);
+  border-color: #60a5fa;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+.studio-cover-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.studio-capture-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.studio-camera-btn.has-cover {
+  color: #60a5fa;
+}
+
+.studio-batch-banner {
+  margin: 8px 0 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.studio-batch-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.studio-batch-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.studio-batch-current-name {
+  color: #93c5fd;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-batch-banner-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.studio-batch-counters {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.studio-batch-cancel-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.studio-batch-cancel-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+.studio-batch-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.studio-batch-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  transition: width 0.25s ease;
+}
+
+.studio-batch-last-error {
+  margin: 0;
+  font-size: 11.5px;
+  color: #fca5a5;
 }
 
 @keyframes subtle-pulse {

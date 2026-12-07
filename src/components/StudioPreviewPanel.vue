@@ -6,6 +6,7 @@ import {
   pingStudioPlugin,
   restoreStudioArmor,
   sendStudioPlCommand,
+  setStudioIdleStanceLock,
   studioDiagStepCapture,
   studioDiagStepCleanup,
   studioDiagStepHotLoad,
@@ -22,6 +23,19 @@ const props = defineProps<{
   active: boolean;
   /** 游戏目录变化时主动刷新一次检测结果。 */
   gameDirKey?: string | null;
+  /** 本地已拍摄缓存的实机封面总数。 */
+  coverCount?: number;
+  /** 当前 MOD 库中支持实机拍摄的防具 MOD 总数。 */
+  totalArmorCount?: number;
+  /** 是否正在执行批量实机拍摄。 */
+  batchRunning?: boolean;
+  /** 猎人现身后额外等待高清贴图稳定的毫秒数。 */
+  settleDelayMs?: number;
+}>();
+
+const emit = defineEmits<{
+  batchCaptureUncaptured: [];
+  updateSettleDelay: [ms: number];
 }>();
 
 const status = ref<StudioPluginStatus | null>(null);
@@ -105,6 +119,29 @@ const orderedResults = computed(() =>
     (item): item is StudioDiagStepResult => Boolean(item),
   ),
 );
+
+const uncapturedArmorCount = computed(() =>
+  Math.max(0, (props.totalArmorCount ?? 0) - (props.coverCount ?? 0)),
+);
+
+async function handleToggleStanceLock() {
+  const currentlyLocked = Boolean(status.value?.liveStatus?.stanceLocked);
+  isDispatchingCommand.value = true;
+  error.value = "";
+  feedback.value = "";
+  try {
+    const res = await setStudioIdleStanceLock(!currentlyLocked);
+    status.value = res.status;
+    feedback.value = !currentlyLocked
+      ? `已下发正面待机站姿锁定指令（命令 #${res.commandId}），角色将保持正面标准站姿不乱动。`
+      : `已解除正面待机站姿锁定（命令 #${res.commandId}）。`;
+    window.setTimeout(() => void refreshStatus(true), 400);
+  } catch (value) {
+    error.value = visibleError(value);
+  } finally {
+    isDispatchingCommand.value = false;
+  }
+}
 
 async function refreshStatus(silent = false) {
   if (!silent) {
@@ -358,8 +395,8 @@ onBeforeUnmount(() => {
           {{
             status.pluginInstalled
               ? status.pluginUpToDate
-                ? "已安装 · 最新版本"
-                : "已安装 · 建议更新"
+                ? `已安装 · 最新版 (${status.liveStatus?.pluginVersion || "v0.3.1"})`
+                : "已安装 · 有新版 v0.3.1（锁定选档正面站姿 #12348）"
               : "未安装"
           }}
         </strong>
@@ -374,11 +411,60 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="studio-fact-card">
-        <span>角色模型定位</span>
-        <strong v-if="status.heartbeatFresh && status.liveStatus">
-          {{ status.liveStatus.playerFound ? playerSourceText : "等待进入选档界面或据点" }}
+        <span>实机立绘封面</span>
+        <strong>
+          已拍摄 {{ props.coverCount ?? 0 }} / {{ props.totalArmorCount ?? 0 }} 套防具
         </strong>
-        <strong v-else>—</strong>
+      </div>
+    </div>
+
+    <div
+      v-if="status?.heartbeatFresh && status.liveStatus?.playerFound"
+      class="studio-quick-shoot-bar"
+    >
+      <div class="studio-quick-shoot-text">
+        <strong>MOD 库实机自动棚拍已就绪</strong>
+        <span>
+          可直接回到「MOD 库」点击单行相机图标拍摄，或在此一键补拍全部未拍摄防具（NTFS 零复制贴图，拍完自动清理并还原外观）。
+        </span>
+      </div>
+      <div class="studio-quick-shoot-actions">
+        <label class="studio-delay-picker" title="猎人模型加载现身后，额外等待高清贴图和布料稳定的时间">
+          <span>稳定延迟</span>
+          <select
+            :value="props.settleDelayMs ?? 1000"
+            :disabled="props.batchRunning"
+            @change="emit('updateSettleDelay', Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option :value="600">600ms（快速 SSD）</option>
+            <option :value="1000">1000ms（标准推荐）</option>
+            <option :value="1500">1500ms（稳妥高清）</option>
+            <option :value="2200">2200ms（慢盘/4K大包）</option>
+          </select>
+        </label>
+        <button
+          v-if="status.liveStatus.stanceLockSupported"
+          type="button"
+          class="secondary-btn"
+          :disabled="!canSendLiveCommand || isDispatchingCommand"
+          @click="handleToggleStanceLock"
+        >
+          {{ status.liveStatus.stanceLocked ? "解除正面站姿锁定" : "锁定正面站姿（方案 1）" }}
+        </button>
+        <button
+          type="button"
+          class="primary-btn"
+          :disabled="props.batchRunning || uncapturedArmorCount === 0"
+          @click="emit('batchCaptureUncaptured')"
+        >
+          {{
+            props.batchRunning
+              ? "批量拍摄中..."
+              : uncapturedArmorCount > 0
+                ? `一键补拍剩余 ${uncapturedArmorCount} 套防具`
+                : "全部防具封面已拍齐"
+          }}
+        </button>
       </div>
     </div>
 
@@ -413,7 +499,16 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <div class="studio-live-meta">
-          <span>状态：{{ status.liveStatus.state }}</span>
+          <span>定位：{{ status.liveStatus.playerFound ? playerSourceText : "等待进入选档" }}</span>
+          <span>
+            正面站姿锁定：{{
+              status.liveStatus.stanceLockSupported
+                ? status.liveStatus.stanceLocked
+                  ? `已锁定 LMT #${status.liveStatus.lockedAnimId}`
+                  : `就绪 · LMT #${status.liveStatus.currentAnimId} (${status.liveStatus.currentAnimFrame.toFixed(0)}/${status.liveStatus.maxAnimFrame.toFixed(0)}帧)`
+                : "需更新至 v0.3.0 并重启游戏"
+            }}
+          </span>
           <span>最近回执：{{ status.liveStatus.lastCommandResult || "无" }}</span>
           <span v-if="status.liveStatus.lastError" class="studio-live-err">
             错误：{{ status.liveStatus.lastError }}
@@ -491,20 +586,18 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="studio-diag-steps">
-        <div class="studio-diag-steps-header">
-          <div>
-            <strong>B2 前置分步测试（请按顺序依次点，每步都有明确核对项）</strong>
-            <p class="studio-subtle">
-              保持 MHW 停在选档界面且不要最小化。测试 2a/2b 会临时占用 1 个空白 pl 槽位并停留方便你肉眼观察，全部测完点最后一步「清理并还原」即可。
-            </p>
-          </div>
+      <details class="studio-diag-collapsible">
+        <summary>
+          <span>开发者分步诊断工具（窗口抓图 / NTFS 联接热加载 / 耗时采样）</span>
           <span v-if="activeTempSlotPl" class="studio-temp-badge">
-            当前临时槽位已暂存：{{ activeTempSlotPl }}
+            临时槽位：{{ activeTempSlotPl }}
           </span>
-        </div>
-
-        <div class="studio-step-buttons">
+        </summary>
+        <div class="studio-diag-steps">
+          <p class="studio-subtle">
+            用于排查异常环境：保持 MHW 停在选档界面，按需单步测试并在结束后点「清理临时槽位并还原外观」。
+          </p>
+          <div class="studio-step-buttons">
           <button
             type="button"
             :disabled="!canSendLiveCommand || isDispatchingCommand || !status.liveStatus.playerFound"
@@ -585,7 +678,8 @@ onBeforeUnmount(() => {
             {{ runningStepId === "cleanup" ? "清理中..." : "⑤ 清理临时槽位并还原外观" }}
           </button>
         </div>
-      </div>
+        </div>
+      </details>
     </div>
 
     <div v-if="orderedResults.length" class="studio-diag-results">
@@ -1051,5 +1145,79 @@ onBeforeUnmount(() => {
 
 .studio-message.success {
   color: #1f6b50;
+}
+
+.studio-quick-shoot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid #bcd8ce;
+  border-radius: 8px;
+  background: #edf7f3;
+}
+
+.studio-quick-shoot-text {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 260px;
+}
+
+.studio-quick-shoot-text strong {
+  font-size: 0.9rem;
+  color: #174c3a;
+}
+
+.studio-quick-shoot-text span {
+  font-size: 0.8rem;
+  color: #46655c;
+}
+
+.studio-quick-shoot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-delay-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #305448;
+}
+
+.studio-delay-picker select {
+  padding: 5px 8px;
+  border: 1px solid #b6d1c7;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1c3a30;
+  font-size: 0.8rem;
+}
+
+.studio-diag-collapsible {
+  margin-top: 10px;
+  border-top: 1px dashed #d3e1dc;
+  padding-top: 10px;
+}
+
+.studio-diag-collapsible > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #3d5c52;
+  user-select: none;
+}
+
+.studio-diag-collapsible > summary:hover {
+  color: #1d5744;
 }
 </style>

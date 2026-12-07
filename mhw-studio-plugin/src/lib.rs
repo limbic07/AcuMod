@@ -46,12 +46,44 @@ const RECORD_OWNER_OFFSET: usize = 0x48;
 const RECORD_PLAYER_OFFSET: usize = 0x58;
 /// 玩家实体上 5 个 u32 运行时防具外观渲染槽位（头、身、手、腰、腿）。
 const PLAYER_ACTOR_ARMOR_OFFSET: usize = 0x13754;
+/// 玩家实体内联 `cActionController` 偏移及关键字段（核验自 SharpPluginLoader MHW 15.20）。
+const PLAYER_ACTION_CONTROLLER_OFFSET: usize = 0x61C8;
+const AC_CURRENT_ACTION_OFFSET: usize = 0xAC;
+const AC_OWNER_OFFSET: usize = 0x100;
+/// 玩家实体 `Model` 动画字段偏移（核验自 SharpPluginLoader `Model.cs` / `AnimationLayerComponent.cs`）。
+/// 选档界面 `ActionController` 始终停留在 `1:658`，随机低头/看手/拍衣服是通过切换 `CurrentAnimation`（LMT 动画 ID）驱动的。
+const PLAYER_ANIM_LAYER_OFFSET: usize = 0x468;
+const PLAYER_CURRENT_ANIM_OFFSET: usize = 0x55B8;
+const ANIM_LAYER_OWNER_OFFSET: usize = 0x30;
+const ANIM_LAYER_CUR_FRAME_OFFSET: usize = 0x10C;
+const ANIM_LAYER_MAX_FRAME_OFFSET: usize = 0x114;
+
+/// `Entity::DoAnimation` 唯一特征字节（命中地址减 20 为函数入口，核验自 SharpPluginLoader `AddressRecords.json`）。
+const DO_ANIMATION_PATTERN: [u8; 14] = [
+    0x48, 0x8D, 0x68, 0xB9, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0x0F, 0x28, 0x05,
+];
+const DO_ANIMATION_PATTERN_OFFSET: usize = 20;
+const MODULE_SCAN_LIMIT: usize = 0x340_0000;
+/// MHW 选档界面（Action `1:658`）实测核验的正面基准站姿动画 ID：`lmt=3, id=60`（12348）。
+/// 同组更高编号（如 12351 / 12352）为看手、看脚、拍衣服等随机小动作。
+const SAVE_SELECT_ACTION_SET: i32 = 1;
+const SAVE_SELECT_ACTION_ID: i32 = 658;
+const SAVE_SELECT_NEUTRAL_IDLE_ANIM_ID: u32 = (3 << 12) | 60; // 12348
 
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const POLL_INTERVAL_MS: u64 = 250;
+const STANCE_ENFORCE_INTERVAL_MS: u64 = 40;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ActionInfo {
+    action_set: i32,
+    action_id: i32,
+}
 
 type FrameTickFn = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type RefreshFn = unsafe extern "system" fn(*mut c_void, i32, i32) -> *mut c_void;
+type EntityDoAnimationFn = unsafe extern "system" fn(*mut c_void, u32, f32, u32, u32, f32, i32);
 
 // Win32 FFI 最小声明（避免拉入庞大依赖）
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -109,12 +141,14 @@ extern "system" {
 
 static EXE_BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_FRAME_TICK: AtomicUsize = AtomicUsize::new(0);
+static DO_ANIMATION_FN_ADDR: AtomicUsize = AtomicUsize::new(0);
 static HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// 主线程独占运行时状态（仅在 `frame_tick_detour` 主线程内访问）。
 struct MainThreadState {
     ipc_dir: PathBuf,
     next_poll_ms: u64,
+    next_stance_check_ms: u64,
     last_command_id: u64,
     last_command_result: String,
     last_error: String,
@@ -123,6 +157,10 @@ struct MainThreadState {
     override_active: bool,
     override_slots: [i32; 5],
     refresh_count: u64,
+    stance_locked: bool,
+    locked_anim_id: Option<u32>,
+    /// 记录未锁定期间观察到的 `(anim_id, 出现次数)`，用于非选档场景自动识别基准待机动画 ID。
+    anim_histogram: Vec<(u32, u32)>,
 }
 
 static mut MAIN_STATE: Option<MainThreadState> = None;
@@ -270,11 +308,19 @@ unsafe extern "system" fn bootstrap_thread(param: *mut c_void) -> u32 {
         return 0;
     }
 
-    // 3. 初始化主线程状态并挂接 sTicketManager 虚表槽位
+    // 3. 扫描并验证 Entity::DoAnimation（可选能力：仅当唯一命中时启用，绝不影响基础换装）
+    if let Some(match_addr) = find_unique_pattern_in_code(base, &DO_ANIMATION_PATTERN) {
+        if match_addr >= base + DO_ANIMATION_PATTERN_OFFSET {
+            DO_ANIMATION_FN_ADDR.store(match_addr - DO_ANIMATION_PATTERN_OFFSET, Ordering::Release);
+        }
+    }
+
+    // 4. 初始化主线程状态并挂接 sTicketManager 虚表槽位
     EXE_BASE.store(base, Ordering::Release);
     MAIN_STATE = Some(MainThreadState {
         ipc_dir: ipc_dir.clone(),
         next_poll_ms: 0,
+        next_stance_check_ms: 0,
         last_command_id: 0,
         last_command_result: "ready".to_string(),
         last_error: String::new(),
@@ -283,6 +329,9 @@ unsafe extern "system" fn bootstrap_thread(param: *mut c_void) -> u32 {
         override_active: false,
         override_slots: [-1; 5],
         refresh_count: 0,
+        stance_locked: false,
+        locked_anim_id: None,
+        anim_histogram: Vec::new(),
     });
 
     let slot_ptr = (base + RVA_FRAME_TICK_SLOT) as *mut usize;
@@ -336,11 +385,15 @@ unsafe extern "system" fn bootstrap_thread(param: *mut c_void) -> u32 {
     0
 }
 
-/// 游戏主线程每帧回调：低频（每 250ms）轮询指令文件并更新心跳状态，绝不阻塞游戏渲染。
+/// 游戏主线程每帧回调：低频（每 250ms）轮询指令文件并更新心跳状态；若开启正面站姿锁定，每 80ms 纠正随机待机切出。
 unsafe extern "system" fn frame_tick_detour(self_ptr: *mut c_void) -> *mut c_void {
     if HOOK_ACTIVE.load(Ordering::Relaxed) {
         let now = GetTickCount64();
         if let Some(state) = (&mut *ptr::addr_of_mut!(MAIN_STATE)).as_mut() {
+            if state.stance_locked && now >= state.next_stance_check_ms {
+                state.next_stance_check_ms = now.saturating_add(STANCE_ENFORCE_INTERVAL_MS);
+                enforce_locked_stance(state);
+            }
             if now >= state.next_poll_ms {
                 state.next_poll_ms = now.saturating_add(POLL_INTERVAL_MS);
                 poll_studio_ipc(state);
@@ -363,6 +416,11 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
 
     let mut current_armor = [0u32; 5];
     let mut player_ready = false;
+    let mut current_action: Option<ActionInfo> = None;
+    let mut current_anim_id: u32 = 0;
+    let mut current_anim_frame: f32 = 0.0;
+    let mut max_anim_frame: f32 = 0.0;
+    let mut stance_lock_supported = false;
 
     if let Some(player) = player_opt {
         if let Some(slots) = read_player_armor(player) {
@@ -373,12 +431,34 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
                 state.original_armor = Some(slots);
                 state.override_active = false;
                 state.override_slots = [-1; 5];
+                state.stance_locked = false;
+                state.locked_anim_id = None;
+                state.anim_histogram.clear();
+            }
+            if let Some(ac) = validated_action_controller(player) {
+                current_action = read_current_action(ac);
+            }
+            if let Some(anim_layer) = validated_animation_layer(player) {
+                stance_lock_supported = DO_ANIMATION_FN_ADDR.load(Ordering::Acquire) != 0;
+                if let Some(anim_id) = read_current_animation_id(player) {
+                    current_anim_id = anim_id;
+                    if !state.stance_locked && anim_id != 0 {
+                        record_anim_sample(&mut state.anim_histogram, anim_id);
+                    }
+                }
+                if let Some((cur_f, max_f)) = read_anim_frames(anim_layer) {
+                    current_anim_frame = cur_f;
+                    max_anim_frame = max_f;
+                }
             }
         }
     } else if state.tracked_player != 0 {
         state.tracked_player = 0;
         state.original_armor = None;
         state.override_active = false;
+        state.stance_locked = false;
+        state.locked_anim_id = None;
+        state.anim_histogram.clear();
     }
 
     // 检查 AcuMod 发来的命令文件
@@ -426,6 +506,8 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
                         }
                     }
                     "restore" => {
+                        state.stance_locked = false;
+                        state.locked_anim_id = None;
                         if let Some(player) = player_opt {
                             if let Some(orig) = state.original_armor {
                                 if write_player_armor(player, orig) {
@@ -446,6 +528,44 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
                             state.last_command_result = "restored".to_string();
                         }
                     }
+                    "lock_idle_stance" => {
+                        if let Some(player) = player_opt {
+                            if validated_animation_layer(player).is_some()
+                                && DO_ANIMATION_FN_ADDR.load(Ordering::Acquire) != 0
+                            {
+                                let is_save_select = current_action
+                                    == Some(ActionInfo {
+                                        action_set: SAVE_SELECT_ACTION_SET,
+                                        action_id: SAVE_SELECT_ACTION_ID,
+                                    });
+                                let target = if cmd.action_id > 0 {
+                                    Some(cmd.action_id as u32)
+                                } else if is_save_select {
+                                    Some(SAVE_SELECT_NEUTRAL_IDLE_ANIM_ID)
+                                } else {
+                                    pick_baseline_idle_anim(&state.anim_histogram)
+                                        .or((current_anim_id != 0).then_some(current_anim_id))
+                                };
+                                if let Some(anim_target) = target {
+                                    state.locked_anim_id = Some(anim_target);
+                                    state.stance_locked = true;
+                                    call_entity_do_animation(player, anim_target, 0.0, 6.0);
+                                    state.last_command_result = "stance_locked".to_string();
+                                } else {
+                                    state.last_command_result = "stance_unsupported".to_string();
+                                }
+                            } else {
+                                state.last_command_result = "stance_unsupported".to_string();
+                            }
+                        } else {
+                            state.last_command_result = "waiting_for_player".to_string();
+                        }
+                    }
+                    "unlock_idle_stance" => {
+                        state.stance_locked = false;
+                        state.locked_anim_id = None;
+                        state.last_command_result = "stance_unlocked".to_string();
+                    }
                     other => {
                         state.last_command_result = "unknown_action".to_string();
                         state.last_error = format!("未知命令：{other}");
@@ -460,7 +580,7 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
     } else {
         "waiting_for_player"
     };
-    write_simple_status(
+    write_full_status(
         &state.ipc_dir,
         status_state,
         player_ready,
@@ -470,7 +590,192 @@ unsafe fn poll_studio_ipc(state: &mut MainThreadState) {
         state.last_command_id,
         &state.last_command_result,
         &state.last_error,
+        stance_lock_supported,
+        state.stance_locked,
+        current_action,
+        current_anim_id,
+        state.locked_anim_id.unwrap_or(0),
+        current_anim_frame,
+        max_anim_frame,
     );
+}
+
+/// 方案 1（LMT 动画层锁定）：
+/// 选档界面的 `ActionController` 始终固定在 `1:658`，随机「低头/看手/看脚/拍衣服」实际是切到更高编号的 LMT 动画（如 12351 / 12352）。
+/// 本函数每 40ms 检测一次：只要引擎企图切离基准正面站姿动画（如 `12348`），立即经 `Entity::DoAnimation` 平滑拉回正面呼吸站姿，
+/// 基准站姿本身自然循环、不强行重置帧数，发丝与布料物理保持完全自然。
+unsafe fn enforce_locked_stance(state: &mut MainThreadState) {
+    let Some(target_anim) = state.locked_anim_id else {
+        return;
+    };
+    let player = state.tracked_player;
+    if player == 0 || DO_ANIMATION_FN_ADDR.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    if validated_animation_layer(player).is_none() {
+        return;
+    }
+    let Some(cur_anim) = read_current_animation_id(player) else {
+        return;
+    };
+    if cur_anim != target_anim {
+        call_entity_do_animation(player, target_anim, 0.0, 6.0);
+    }
+}
+
+/// 验证 `player + 0x61C8` 确实为当前玩家的 `cActionController`（校验其 `Owner == player`）。
+unsafe fn validated_action_controller(player: usize) -> Option<usize> {
+    let ac = player.checked_add(PLAYER_ACTION_CONTROLLER_OFFSET)?;
+    let owner_addr = ac.checked_add(AC_OWNER_OFFSET)?;
+    let owner = read_usize_safe(owner_addr)?;
+    if owner == player {
+        Some(ac)
+    } else {
+        None
+    }
+}
+
+unsafe fn read_current_action(ac: usize) -> Option<ActionInfo> {
+    let addr = ac.checked_add(AC_CURRENT_ACTION_OFFSET)?;
+    if !is_readable(addr, 8) {
+        return None;
+    }
+    let p = addr as *const i32;
+    Some(ActionInfo {
+        action_set: ptr::read_volatile(p),
+        action_id: ptr::read_volatile(p.add(1)),
+    })
+}
+
+/// 验证 `*(player + 0x468)` 确实为当前玩家的 `cpAnimationLayer`（校验其 `Owner (+0x30) == player`）。
+unsafe fn validated_animation_layer(player: usize) -> Option<usize> {
+    let layer_ptr_addr = player.checked_add(PLAYER_ANIM_LAYER_OFFSET)?;
+    let anim_layer = read_usize_safe(layer_ptr_addr)?;
+    if anim_layer < 0x10000 {
+        return None;
+    }
+    let owner_addr = anim_layer.checked_add(ANIM_LAYER_OWNER_OFFSET)?;
+    let owner = read_usize_safe(owner_addr)?;
+    if owner == player {
+        Some(anim_layer)
+    } else {
+        None
+    }
+}
+
+unsafe fn read_current_animation_id(player: usize) -> Option<u32> {
+    let addr = player.checked_add(PLAYER_CURRENT_ANIM_OFFSET)?;
+    if !is_readable(addr, 4) {
+        return None;
+    }
+    Some(ptr::read_volatile(addr as *const u32))
+}
+
+unsafe fn read_anim_frames(anim_layer: usize) -> Option<(f32, f32)> {
+    let cur_addr = anim_layer.checked_add(ANIM_LAYER_CUR_FRAME_OFFSET)?;
+    let max_addr = anim_layer.checked_add(ANIM_LAYER_MAX_FRAME_OFFSET)?;
+    if !is_readable(cur_addr, 4) || !is_readable(max_addr, 4) {
+        return None;
+    }
+    let cur = ptr::read_volatile(cur_addr as *const f32);
+    let max = ptr::read_volatile(max_addr as *const f32);
+    if cur.is_finite() && max.is_finite() {
+        Some((cur, max))
+    } else {
+        None
+    }
+}
+
+unsafe fn call_entity_do_animation(
+    player: usize,
+    anim_id: u32,
+    start_frame: f32,
+    interp_frame: f32,
+) {
+    let addr = DO_ANIMATION_FN_ADDR.load(Ordering::Acquire);
+    if addr == 0 {
+        return;
+    }
+    let func: EntityDoAnimationFn = std::mem::transmute(addr);
+    func(
+        player as *mut c_void,
+        anim_id,
+        start_frame,
+        0,
+        0xFFFF,
+        interp_frame,
+        -1,
+    );
+}
+
+fn record_anim_sample(hist: &mut Vec<(u32, u32)>, anim_id: u32) {
+    if let Some((_, count)) = hist.iter_mut().find(|(a, _)| *a == anim_id) {
+        *count = count.saturating_add(1);
+        return;
+    }
+    if hist.len() < 16 {
+        hist.push((anim_id, 1));
+    }
+}
+
+/// 选取基准正面待机 LMT 动画 ID：在 MHW LMT 编号规则中，基准站姿通常为同组最小编号，随机小动作（看手/拍衣服）编号更大且时长更长。
+fn pick_baseline_idle_anim(hist: &[(u32, u32)]) -> Option<u32> {
+    hist.iter().map(|(anim_id, _)| *anim_id).min()
+}
+
+/// 在宿主可执行代码段内安全扫描唯一特征字节（逐页 `VirtualQuery` 防越界）；若未命中或命中多于 1 处一律返回 `None`。
+unsafe fn find_unique_pattern_in_code(base: usize, pattern: &[u8]) -> Option<usize> {
+    if pattern.is_empty() {
+        return None;
+    }
+    let scan_end = base.saturating_add(MODULE_SCAN_LIMIT);
+    let mut cursor = base.saturating_add(0x1000);
+    let mut found: Option<usize> = None;
+
+    while cursor < scan_end {
+        let mut mbi = std::mem::zeroed::<MemoryBasicInformation>();
+        if VirtualQuery(
+            cursor as *const c_void,
+            &mut mbi,
+            std::mem::size_of::<MemoryBasicInformation>(),
+        ) == 0
+        {
+            break;
+        }
+        let region_start = (mbi.base_address as usize).max(cursor);
+        let region_end = (mbi.base_address as usize)
+            .saturating_add(mbi.region_size)
+            .min(scan_end);
+        let next_cursor = (mbi.base_address as usize).saturating_add(mbi.region_size);
+        let exec_mask = PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+        let readable_exec = mbi.state == MEM_COMMIT
+            && (mbi.protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0
+            && (mbi.protect & exec_mask) != 0;
+
+        if readable_exec && region_end > region_start {
+            let len = region_end - region_start;
+            if len >= pattern.len() {
+                let slice = std::slice::from_raw_parts(region_start as *const u8, len);
+                let mut offset = 0usize;
+                while offset + pattern.len() <= slice.len() {
+                    if &slice[offset..offset + pattern.len()] == pattern {
+                        let addr = region_start + offset;
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(addr);
+                    }
+                    offset += 1;
+                }
+            }
+        }
+
+        if next_cursor <= cursor {
+            break;
+        }
+        cursor = next_cursor;
+    }
+    found
 }
 
 /// 定位当前活跃的本地猎人实体（优先按 owner 匹配，其次扫描 24 槽位首个有效玩家指针以兼容选档预览界面）。
@@ -643,17 +948,29 @@ struct StudioCommand {
     command_id: u64,
     action: String,
     slots: [i32; 5],
+    action_id: i32,
 }
 
 fn parse_studio_command(raw: &str) -> Option<StudioCommand> {
     let command_id = extract_json_u64(raw, "\"commandId\"")?;
     let action = extract_json_string(raw, "\"action\"")?;
     let slots = extract_json_i32_array5(raw, "\"slots\"").unwrap_or([-1; 5]);
+    let action_id = extract_json_i32(raw, "\"actionId\"").unwrap_or(-1);
     Some(StudioCommand {
         command_id,
         action,
         slots,
+        action_id,
     })
+}
+
+fn extract_json_i32(raw: &str, key: &str) -> Option<i32> {
+    let pos = raw.find(key)? + key.len();
+    let rest = raw[pos..].trim_start().strip_prefix(':')?.trim_start();
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != '-')
+        .unwrap_or(rest.len());
+    rest[..end].parse::<i32>().ok()
 }
 
 fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
@@ -711,14 +1028,56 @@ fn write_simple_status(
     last_command_result: &str,
     last_error: &str,
 ) {
+    write_full_status(
+        ipc_dir,
+        state,
+        player_found,
+        player_source,
+        current_armor,
+        original_armor,
+        last_command_id,
+        last_command_result,
+        last_error,
+        false,
+        false,
+        None,
+        0,
+        0,
+        0.0,
+        0.0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_full_status(
+    ipc_dir: &Path,
+    state: &str,
+    player_found: bool,
+    player_source: &str,
+    current_armor: [u32; 5],
+    original_armor: Option<[u32; 5]>,
+    last_command_id: u64,
+    last_command_result: &str,
+    last_error: &str,
+    stance_lock_supported: bool,
+    stance_locked: bool,
+    current_action: Option<ActionInfo>,
+    current_anim_id: u32,
+    locked_anim_id: u32,
+    current_anim_frame: f32,
+    max_anim_frame: f32,
+) {
     let pid = unsafe { GetCurrentProcessId() };
     let tick_ms = unsafe { GetTickCount64() };
     let orig_json = match original_armor {
         Some(a) => format!("[{},{},{},{},{}]", a[0], a[1], a[2], a[3], a[4]),
         None => "null".to_string(),
     };
+    let (cur_set, cur_id) = current_action
+        .map(|a| (a.action_set, a.action_id))
+        .unwrap_or((-1, -1));
     let json = format!(
-        "{{\n  \"pluginVersion\": \"{PLUGIN_VERSION}\",\n  \"pid\": {pid},\n  \"tickMs\": {tick_ms},\n  \"state\": \"{state}\",\n  \"playerFound\": {player_found},\n  \"playerSource\": \"{player_source}\",\n  \"currentArmorIds\": [{},{},{},{},{}],\n  \"originalArmorIds\": {orig_json},\n  \"lastCommandId\": {last_command_id},\n  \"lastCommandResult\": \"{}\",\n  \"lastError\": \"{}\"\n}}\n",
+        "{{\n  \"pluginVersion\": \"{PLUGIN_VERSION}\",\n  \"pid\": {pid},\n  \"tickMs\": {tick_ms},\n  \"state\": \"{state}\",\n  \"playerFound\": {player_found},\n  \"playerSource\": \"{player_source}\",\n  \"currentArmorIds\": [{},{},{},{},{}],\n  \"originalArmorIds\": {orig_json},\n  \"stanceLockSupported\": {stance_lock_supported},\n  \"stanceLocked\": {stance_locked},\n  \"currentActionSet\": {cur_set},\n  \"currentActionId\": {cur_id},\n  \"currentAnimId\": {current_anim_id},\n  \"lockedAnimId\": {locked_anim_id},\n  \"currentAnimFrame\": {current_anim_frame:.1},\n  \"maxAnimFrame\": {max_anim_frame:.1},\n  \"lastCommandId\": {last_command_id},\n  \"lastCommandResult\": \"{}\",\n  \"lastError\": \"{}\"\n}}\n",
         current_armor[0],
         current_armor[1],
         current_armor[2],
@@ -921,5 +1280,18 @@ mod tests {
         assert_eq!(cmd.command_id, 42);
         assert_eq!(cmd.action, "restore");
         assert_eq!(cmd.slots, [-1; 5]);
+        assert_eq!(cmd.action_id, -1);
+    }
+
+    #[test]
+    fn picks_lowest_id_baseline_idle_anim_over_longer_fidgets() {
+        let mut hist = Vec::new();
+        let idle = SAVE_SELECT_NEUTRAL_IDLE_ANIM_ID; // 12348
+        let fidget = 12351u32;
+        record_anim_sample(&mut hist, idle);
+        for _ in 0..8 {
+            record_anim_sample(&mut hist, fidget);
+        }
+        assert_eq!(pick_baseline_idle_anim(&hist), Some(idle));
     }
 }

@@ -4,12 +4,7 @@ import UiIcon from "./UiIcon.vue";
 
 defineProps<{
   activeView: WorkspaceView;
-  modCount: number;
-  enabledModCount: number;
   isRefreshing: boolean;
-  gameStatusLabel: string;
-  gameStatusClass: string;
-  gamePath: string | null;
 }>();
 
 defineEmits<{
@@ -52,25 +47,14 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
         type="button"
         class="icon-action"
         :disabled="isRefreshing"
-        :aria-label="isRefreshing ? '刷新中' : '刷新当前工作区'"
-        :title="isRefreshing ? '刷新中' : '刷新当前工作区'"
+        :aria-label="isRefreshing ? '刷新中' : '刷新 MOD 库'"
+        :title="isRefreshing ? '刷新中' : '刷新 MOD 库'"
         @click="$emit('refresh')"
       >
         <UiIcon name="refresh" />
       </button>
     </div>
   </header>
-  <div class="workspace-status-strip">
-    <span class="status-dot" :class="gameStatusClass" aria-hidden="true"></span>
-    <strong>游戏目录{{ gameStatusLabel }}</strong>
-    <span class="status-path" :title="gamePath ?? '尚未设置游戏目录'">
-      {{ gamePath ?? "尚未设置游戏目录" }}
-    </span>
-    <span class="status-spacer"></span>
-    <span>已安装 {{ modCount }}</span>
-    <i aria-hidden="true">·</i>
-    <span>已启用 {{ enabledModCount }}</span>
-  </div>
 </template>
 
 <style scoped>

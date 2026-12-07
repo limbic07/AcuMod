@@ -269,30 +269,6 @@ function finishConfirmation(confirmed: boolean) {
   resolver?.(confirmed);
 }
 
-const statusLabel = computed(() => {
-  if (!gameStatus.value) {
-    return "未读取";
-  }
-
-  if (gameStatus.value.isValid) {
-    return "已配置";
-  }
-
-  if (gameStatus.value.isConfigured) {
-    return "配置失效";
-  }
-
-  return "未配置";
-});
-
-const statusClass = computed(() => {
-  if (!gameStatus.value) {
-    return "neutral";
-  }
-
-  return gameStatus.value.isValid ? "success" : "warning";
-});
-
 const gameStatusMessage = computed(() => {
   if (!gameStatus.value) {
     return "Loading...";
@@ -2784,6 +2760,8 @@ onBeforeUnmount(() => {
     <AppSidebar
       :active-view="activeView"
       :conflict-count="conflictGroups.length"
+      :mod-count="installedMods.length"
+      :enabled-mod-count="enabledModCount"
       :is-launching-game="isLaunchingGame"
       @select="selectWorkspace"
       @launch-game="launchGame"
@@ -2792,8 +2770,6 @@ onBeforeUnmount(() => {
     <div class="app-workspace" :class="{ 'agent-view-active': activeView === 'agent' }">
       <AppTopbar
         :active-view="activeView"
-        :mod-count="installedMods.length"
-        :enabled-mod-count="enabledModCount"
         :is-refreshing="
           isLoadingGame ||
           isLoadingApp ||
@@ -2801,9 +2777,6 @@ onBeforeUnmount(() => {
           isRefreshingModViews ||
           isOperationInProgress
         "
-        :game-status-label="statusLabel"
-        :game-status-class="statusClass"
-        :game-path="gameStatus?.path ?? null"
         @refresh="refreshCurrentWorkspace"
       />
       <OperationStatusBar :operation="activeOperation" />

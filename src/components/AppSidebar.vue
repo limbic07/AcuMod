@@ -6,6 +6,8 @@ export type WorkspaceView = "library" | "import" | "conflicts" | "agent" | "sett
 defineProps<{
   activeView: WorkspaceView;
   conflictCount: number;
+  modCount: number;
+  enabledModCount: number;
   isLaunchingGame: boolean;
 }>();
 
@@ -71,6 +73,17 @@ defineEmits<{
     </nav>
 
     <div class="sidebar-launch">
+      <div class="sidebar-mod-stats" aria-label="MOD 数量统计">
+        <div class="sidebar-stat-item">
+          <span>已安装</span>
+          <strong>{{ modCount }}</strong>
+        </div>
+        <div class="sidebar-stat-item enabled">
+          <span>已启用</span>
+          <strong>{{ enabledModCount }}</strong>
+        </div>
+      </div>
+
       <button
         type="button"
         class="launch-game-button"
@@ -247,9 +260,45 @@ kbd {
 }
 
 .sidebar-launch {
+  display: grid;
+  gap: 8px;
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--ui-border);
+}
+
+.sidebar-mod-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sidebar-stat-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+
+.sidebar-stat-item span {
+  color: var(--ui-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.sidebar-stat-item strong {
+  color: var(--ui-text);
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-stat-item.enabled strong {
+  color: var(--ui-accent);
 }
 
 .launch-game-button {

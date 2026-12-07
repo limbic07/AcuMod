@@ -3958,7 +3958,7 @@ onBeforeUnmount(() => {
                 {{ remapTargetOptionLabel(selectedRemapGroup, target.targetId) }}{{
                   selectedRemapGroup.modelKind === "armor" &&
                   enabledReplacedArmorModelIds.has(target.modelId.toLowerCase())
-                    ? "（已启用占用）"
+                    ? "（已占用）"
                     : ""
                 }}
               </option>

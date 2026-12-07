@@ -440,21 +440,28 @@ function hasRemappableTarget(mod: InstalledModSummary) {
 }
 
 /**
- * Rust 已按稳定路径完成文件识别；列表只展示能可靠归属到当前武器或共享触发场景的结论。
- * EVWP 和泛武器 EFX 仅能说明存在配置/资源，不能判断影响范围，因此不向用户单独展示。
+ * 按影响范围精简武器特效摘要：区分单把武器（专属）、同类武器（如全太刀）与全武器全局特效；
+ * 仅存在武器 EFX 资源而无 EPV 时兜底提示“武器特效资源”，避免纯 EFX 替换类 MOD 漏显示。
  */
 function effectRecognitionSummary(mod: InstalledModSummary): string | null {
   const summary = mod.effectRecognition;
   const parts: string[] = [];
-  if (summary.localEpvCount) parts.push("专属（当前武器）");
-  if (summary.globalEpvCount) parts.push("通用（同类武器）");
+  if (summary.localEpvCount) parts.push("专属");
+  if (summary.globalEpvCount) {
+    const kinds = summary.globalWeaponKinds?.filter(Boolean) ?? [];
+    parts.push(kinds.length ? `全${kinds.join("/")}` : "全同类武器");
+  }
 
   const sharedEffects: string[] = [];
   if (summary.criticalEffectCount) sharedEffects.push("会心");
   if (summary.sharedHitEffectCount) sharedEffects.push("命中");
   if (summary.guardEffectCount) sharedEffects.push("格挡");
   if (summary.bounceEffectCount) sharedEffects.push("弹刀");
-  if (sharedEffects.length) parts.push(`通用（${sharedEffects.join("、")}）`);
+  if (sharedEffects.length) parts.push(`全局${sharedEffects.join("/")}`);
+
+  if (!parts.length && summary.localEffectAssetCount) {
+    parts.push("武器特效资源");
+  }
 
   return parts.length ? `特效：${parts.join(" · ")}` : null;
 }

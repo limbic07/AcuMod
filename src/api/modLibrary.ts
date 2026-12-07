@@ -215,6 +215,7 @@ export interface EffectRecognitionSummary {
   localEffectAssetCount: number;
   localEpvCount: number;
   globalEpvCount: number;
+  globalWeaponKinds?: string[];
   evwpCount: number;
   sharedHitEffectCount: number;
   criticalEffectCount: number;

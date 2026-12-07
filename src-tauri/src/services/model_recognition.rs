@@ -1134,6 +1134,8 @@ pub struct EffectRecognitionSummary {
     pub local_effect_asset_count: usize,
     pub local_epv_count: usize,
     pub global_epv_count: usize,
+    #[serde(default)]
+    pub global_weapon_kinds: Vec<String>,
     pub evwp_count: usize,
     pub shared_hit_effect_count: usize,
     pub critical_effect_count: usize,
@@ -1146,16 +1148,22 @@ pub fn summarize_effect_paths<'a>(
     paths: impl IntoIterator<Item = &'a str>,
 ) -> EffectRecognitionSummary {
     let mut summary = EffectRecognitionSummary::default();
+    let mut global_weapon_kinds = std::collections::BTreeSet::new();
     for path in paths {
         let extension = effect_file_extension(path);
-        let Some(role) = classify_weapon_effect_role(path, &extension) else {
+        let Some((role, weapon_kind)) = classify_weapon_effect_role(path, &extension) else {
             continue;
         };
         summary.weapon_effect_file_count += 1;
         match role {
             "weaponLocalEffectAsset" => summary.local_effect_asset_count += 1,
             "weaponLocalEpv" => summary.local_epv_count += 1,
-            "weaponGlobalEpv" => summary.global_epv_count += 1,
+            "weaponGlobalEpv" => {
+                summary.global_epv_count += 1;
+                if let Some(kind) = weapon_kind {
+                    global_weapon_kinds.insert(kind.to_string());
+                }
+            }
             "weaponEvwp" => summary.evwp_count += 1,
             "sharedWeaponHitEffect" => summary.shared_hit_effect_count += 1,
             "sharedWeaponCriticalEffect" => summary.critical_effect_count += 1,
@@ -1164,10 +1172,14 @@ pub fn summarize_effect_paths<'a>(
             _ => unreachable!("武器特效分类器返回了未知角色：{role}"),
         }
     }
+    summary.global_weapon_kinds = global_weapon_kinds.into_iter().collect();
     summary
 }
 
-fn classify_weapon_effect_role(path: &str, extension: &str) -> Option<&'static str> {
+fn classify_weapon_effect_role(
+    path: &str,
+    extension: &str,
+) -> Option<(&'static str, Option<&'static str>)> {
     let normalized = path
         .replace('\\', "/")
         .trim_matches('/')
@@ -1179,15 +1191,18 @@ fn classify_weapon_effect_role(path: &str, extension: &str) -> Option<&'static s
 
     if extension == "efx" && parts.starts_with(&["vfx", "efx", "cm", "cm_all"]) {
         let file_name = parts.last().copied().unwrap_or_default();
-        return Some(if file_name.starts_with("cm_critical_") {
-            "sharedWeaponCriticalEffect"
-        } else if file_name.starts_with("cm_guard_") {
-            "sharedWeaponGuardEffect"
-        } else if file_name.starts_with("cm_kan_") {
-            "sharedWeaponBounceEffect"
-        } else {
-            "sharedWeaponHitEffect"
-        });
+        return Some((
+            if file_name.starts_with("cm_critical_") {
+                "sharedWeaponCriticalEffect"
+            } else if file_name.starts_with("cm_guard_") {
+                "sharedWeaponGuardEffect"
+            } else if file_name.starts_with("cm_kan_") {
+                "sharedWeaponBounceEffect"
+            } else {
+                "sharedWeaponHitEffect"
+            },
+            None,
+        ));
     }
     if extension == "efx"
         && parts.len() >= 4
@@ -1195,16 +1210,19 @@ fn classify_weapon_effect_role(path: &str, extension: &str) -> Option<&'static s
         && parts[1] == "efx"
         && matches!(parts[2], "wp" | "wp_tu")
     {
-        return Some("weaponLocalEffectAsset");
+        return Some(("weaponLocalEffectAsset", None));
     }
     if extension == "epv3" && parts.len() >= 5 && parts[0] == "wp" && parts[3] == "epv" {
-        return Some("weaponLocalEpv");
+        return Some(("weaponLocalEpv", None));
     }
     if extension == "epv3" && parts.len() >= 4 && parts[0] == "wp" && parts[2] == "epv" {
-        return Some("weaponGlobalEpv");
+        let weapon_kind = WEAPON_VOICE_TYPES
+            .iter()
+            .find_map(|(code, label)| (*code == parts[1]).then_some(*label));
+        return Some(("weaponGlobalEpv", weapon_kind));
     }
     if extension == "evwp" && parts.first() == Some(&"wp") {
-        return Some("weaponEvwp");
+        return Some(("weaponEvwp", None));
     }
     None
 }
@@ -1218,8 +1236,26 @@ fn effect_file_extension(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        recognize_model_replacements, recognize_model_replacements_with_evam, EvamRecognitionFile,
+        recognize_model_replacements, recognize_model_replacements_with_evam,
+        summarize_effect_paths, EvamRecognitionFile,
     };
+
+    #[test]
+    fn summarizes_weapon_effect_scopes_and_global_weapon_kinds() {
+        let paths = [
+            "nativePC/wp/swo/swo022/epv/wp03_022.epv3",
+            "nativePC/wp/swo/epv/wp03_cmn.epv3",
+            "nativePC/vfx/efx/cm/cm_all/cm_critical_01.efx",
+            "nativePC/vfx/efx/wp/swo/swo_slash.efx",
+        ];
+
+        let summary = summarize_effect_paths(paths);
+        assert_eq!(summary.local_epv_count, 1);
+        assert_eq!(summary.global_epv_count, 1);
+        assert_eq!(summary.global_weapon_kinds, vec!["太刀".to_string()]);
+        assert_eq!(summary.critical_effect_count, 1);
+        assert_eq!(summary.local_effect_asset_count, 1);
+    }
 
     fn evam_bytes(slinger_id: u32) -> Vec<u8> {
         let mut bytes = vec![0; 26];

@@ -14,7 +14,7 @@ defineEmits<{
 const pageCopy: Record<WorkspaceView, { title: string; description: string }> = {
   library: {
     title: "MOD 库",
-    description: "管理本地 MOD、部署状态和识别结果。",
+    description: "",
   },
   import: {
     title: "导入 MOD",
@@ -38,11 +38,18 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 <template>
   <header class="workspace-topbar">
     <div class="page-copy">
-      <p><span>Acumod</span><i>/</i><strong>{{ pageCopy[activeView].title }}</strong></p>
-      <span>{{ pageCopy[activeView].description }}</span>
+      <p>
+        <span>Acumod</span>
+        <i>/</i>
+        <strong>{{ pageCopy[activeView].title }}</strong>
+      </p>
+      <span v-if="pageCopy[activeView].description" class="page-subtitle">
+        {{ pageCopy[activeView].description }}
+      </span>
     </div>
 
     <div class="topbar-actions">
+      <slot name="actions" />
       <button
         type="button"
         class="icon-action"
@@ -59,45 +66,51 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 
 <style scoped>
 .workspace-topbar {
+  position: relative;
+  z-index: 20;
   display: flex;
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 54px;
+  min-height: 52px;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 7px 20px;
+  gap: 14px;
+  padding: 8px 18px;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-canvas);
 }
 
 .workspace-topbar p,
-.workspace-topbar h1,
-.workspace-topbar span,
-.mod-summary {
+.workspace-topbar span {
   margin: 0;
+}
+
+.page-copy {
+  flex: 0 0 auto;
 }
 
 .page-copy p {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 7px;
   color: var(--ui-muted);
-  font-size: 0.82rem;
+  font-size: 0.94rem;
+  white-space: nowrap;
 }
 
 .page-copy p i {
-  color: #4e4d54;
+  color: var(--ui-dim);
   font-style: normal;
 }
 
 .page-copy p strong {
   color: var(--ui-text);
-  font-weight: 620;
+  font-size: 1.08rem;
+  font-weight: 700;
 }
 
-.page-copy > span {
+.page-subtitle {
   display: block;
   margin-top: 2px;
   color: var(--ui-dim);
@@ -107,132 +120,48 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 .topbar-actions {
   display: flex;
   min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: flex-end;
   gap: 7px;
-}
-
-button {
-  min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 5px;
-  background: var(--ui-surface);
-  color: var(--ui-muted);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 580;
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #55545c;
-  color: var(--ui-text);
-  background: var(--ui-surface-hover);
-}
-
-button:disabled {
-  color: var(--ui-dim);
-  background: #18181a;
-  cursor: not-allowed;
 }
 
 .icon-action {
   display: grid;
   width: 32px;
+  min-height: 32px;
+  flex: none;
   padding: 0;
   place-items: center;
-}
-
-.workspace-status-strip {
-  display: flex;
-  min-width: 0;
-  min-height: 31px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface);
   color: var(--ui-muted);
-  background: #151517;
-  font-size: 0.73rem;
+  cursor: pointer;
 }
 
-.workspace-status-strip strong {
-  color: var(--ui-text-soft);
-  font-weight: 590;
+.icon-action:hover:not(:disabled) {
+  border-color: #c5b5a8;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
 }
 
-.workspace-status-strip i {
-  color: #4b4a51;
-  font-style: normal;
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--ui-dim);
-}
-
-.status-dot.success {
-  background: var(--ui-green);
-  box-shadow: 0 0 0 3px var(--ui-green-soft);
-}
-
-.status-dot.warning {
-  background: var(--ui-yellow);
-  box-shadow: 0 0 0 3px var(--ui-yellow-soft);
-}
-
-.status-path {
-  min-width: 0;
-  overflow: hidden;
+.icon-action:disabled {
   color: var(--ui-dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-spacer {
-  flex: 1;
-}
-
-.agent-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-color: #665bc0;
-  color: #f5f3ff;
-  background: #5f54b8;
-}
-
-.agent-action:hover {
-  border-color: #8174df;
-  color: #ffffff;
-  background: #6e62c9;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 @media (max-width: 900px) {
   .workspace-topbar {
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
   }
 
   .topbar-actions {
     flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 520px) {
-  .workspace-topbar {
-    padding: 7px 12px;
-  }
-
-  .workspace-status-strip {
-    padding: 0 12px;
-  }
-
-  .status-path,
-  .workspace-status-strip i {
-    display: none;
+    justify-content: flex-start;
   }
 }
 </style>

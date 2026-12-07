@@ -949,7 +949,16 @@ body,
 }
 
 #app .operation-status {
-  background: #efede7;
+  background: #f4f2ec;
+}
+
+#app .operation-status.is-running,
+#app .operation-status.is-notice {
+  background: #f6efe7;
+}
+
+#app .operation-status.is-error {
+  background: #fbf0ee;
 }
 
 #app .operation-copy strong {

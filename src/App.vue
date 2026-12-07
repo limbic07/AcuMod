@@ -269,6 +269,43 @@ function finishConfirmation(confirmed: boolean) {
   resolver?.(confirmed);
 }
 
+const statusBarDefaultText = computed(() => {
+  const base = `${installedMods.value.length} 个已安装 · ${enabledModCount.value} 个已启用`;
+  if (
+    activeView.value === "library" &&
+    installedMods.value.length > 0 &&
+    displayedInstalledMods.value.length !== installedMods.value.length
+  ) {
+    return `${base} · 筛选显示 ${displayedInstalledMods.value.length} / ${installedMods.value.length}`;
+  }
+  return base;
+});
+
+const statusBarNotice = computed<{ text: string; kind: "info" | "error" } | null>(() => {
+  if (launchGameError.value) {
+    return { text: launchGameError.value, kind: "error" };
+  }
+  if (deploymentError.value) {
+    return { text: deploymentError.value, kind: "error" };
+  }
+  if (categoryError.value && !isCategoryManagerOpen.value) {
+    return { text: categoryError.value, kind: "error" };
+  }
+  if (batchOperationSummary.value) {
+    return { text: batchOperationSummary.value, kind: "info" };
+  }
+  return null;
+});
+
+function dismissStatusBarNotice() {
+  launchGameError.value = "";
+  deploymentError.value = "";
+  if (!isCategoryManagerOpen.value) {
+    categoryError.value = "";
+  }
+  batchOperationSummary.value = "";
+}
+
 const gameStatusMessage = computed(() => {
   if (!gameStatus.value) {
     return "Loading...";
@@ -2778,12 +2815,55 @@ onBeforeUnmount(() => {
           isOperationInProgress
         "
         @refresh="refreshCurrentWorkspace"
+      >
+        <template v-if="activeView === 'library'" #actions>
+          <ModLibraryToolbar
+            :is-category-action="isCategoryAction"
+            :is-order-action="isUpdatingModOrder"
+            :search-query="modSearchQuery"
+            :category-filter="modCategoryFilter"
+            :status-filter="modStatusFilter"
+            :conflict-filter="modConflictFilter"
+            :sort="modSort"
+            :sort-direction="modSortDirection"
+            :prioritize-branch-groups="prioritizeBranchGroups"
+            :categories="availableModCategories"
+            @manage-categories="openCategoryManager()"
+            @update-search-query="modSearchQuery = $event"
+            @update-category-filter="modCategoryFilter = $event"
+            @update-status-filter="modStatusFilter = $event"
+            @update-conflict-filter="modConflictFilter = $event"
+            @update-sort="modSort = $event"
+            @update-sort-direction="modSortDirection = $event"
+            @update-prioritize-branch-groups="prioritizeBranchGroups = $event"
+            @apply-sort="applyCurrentSortAsManualOrder"
+          />
+          <button
+            type="button"
+            class="secondary-button topbar-compact-button"
+            :disabled="installedMods.length < 2 || isUpdatingBranchGroups"
+            title="自动识别并创建分支组"
+            @click="findBranchGroupSuggestions"
+          >
+            自动分组
+          </button>
+          <button
+            type="button"
+            class="secondary-button danger-button topbar-compact-button"
+            :disabled="isRestoringAll || !installedMods.length"
+            @click="restoreAllInstalledMods"
+          >
+            {{ isRestoringAll ? "还原中" : "一键还原" }}
+          </button>
+        </template>
+      </AppTopbar>
+      <OperationStatusBar
+        :operation="activeOperation"
+        :default-text="statusBarDefaultText"
+        :notice-text="statusBarNotice?.text"
+        :notice-kind="statusBarNotice?.kind"
+        @dismiss-notice="dismissStatusBarNotice"
       />
-      <OperationStatusBar :operation="activeOperation" />
-      <p v-if="launchGameError" class="launch-game-error" role="alert">
-        <span>{{ launchGameError }}</span>
-        <button type="button" class="text-button" @click="launchGameError = ''">关闭</button>
-      </p>
 
       <div
         class="workspace-content"
@@ -3374,65 +3454,6 @@ onBeforeUnmount(() => {
         <div v-show="activeView === 'library'" class="workspace-page library-workspace">
           <section class="panel library-panel">
       <div class="preview-block library-preview">
-        <div class="library-controls">
-        <div class="section-title-row">
-          <div class="library-title-copy">
-            <h2>全部 MOD</h2>
-            <span>{{ installedMods.length }} 个已安装 · {{ enabledModCount }} 个已启用</span>
-          </div>
-          <div class="section-actions">
-            <button
-              type="button"
-              class="secondary-button danger-button"
-              :disabled="isRestoringAll || !installedMods.length"
-              @click="restoreAllInstalledMods"
-            >
-              {{ isRestoringAll ? "还原中" : "一键还原" }}
-            </button>
-            <button
-              type="button"
-              class="secondary-button"
-              :disabled="!conflictGroups.length"
-              @click="openConflictManager"
-            >
-              冲突管理 ({{ conflictGroups.length }})
-            </button>
-            <button
-              type="button"
-              class="secondary-button"
-              :disabled="installedMods.length < 2 || isUpdatingBranchGroups"
-              @click="findBranchGroupSuggestions"
-            >
-              自动创建分支组
-            </button>
-          </div>
-        </div>
-        <ModLibraryToolbar
-          :is-category-action="isCategoryAction"
-          :is-order-action="isUpdatingModOrder"
-          :search-query="modSearchQuery"
-          :category-filter="modCategoryFilter"
-          :status-filter="modStatusFilter"
-          :conflict-filter="modConflictFilter"
-          :sort="modSort"
-          :sort-direction="modSortDirection"
-          :prioritize-branch-groups="prioritizeBranchGroups"
-          :categories="availableModCategories"
-          @manage-categories="openCategoryManager()"
-          @update-search-query="modSearchQuery = $event"
-          @update-category-filter="modCategoryFilter = $event"
-          @update-status-filter="modStatusFilter = $event"
-          @update-conflict-filter="modConflictFilter = $event"
-          @update-sort="modSort = $event"
-          @update-sort-direction="modSortDirection = $event"
-          @update-prioritize-branch-groups="prioritizeBranchGroups = $event"
-          @apply-sort="applyCurrentSortAsManualOrder"
-        />
-        <p v-if="categoryError && !isCategoryManagerOpen" class="error">{{ categoryError }}</p>
-        <p v-if="installedMods.length" class="hint">
-          当前显示 {{ displayedInstalledMods.length }} / {{ installedMods.length }}；浏览排序不影响冲突覆盖优先级。
-        </p>
-        </div>
         <ModLibraryTable
           :mods="displayedInstalledMods"
           :all-mods="installedMods"
@@ -3469,9 +3490,6 @@ onBeforeUnmount(() => {
           @uninstall="uninstallInstalledMod"
         />
       </div>
-
-      <p v-if="batchOperationSummary" class="hint">{{ batchOperationSummary }}</p>
-      <p v-if="deploymentError" class="error">{{ deploymentError }}</p>
 
       <div v-if="installedModList?.warnings.length" class="preview-block">
         <h3>MOD 库警告</h3>
@@ -3890,17 +3908,12 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.launch-game-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0;
-  padding: 8px 20px;
-  border-bottom: 1px solid rgba(186, 91, 81, 0.3);
-  color: var(--ui-red);
-  background: var(--ui-red-soft);
-  font-size: 0.8rem;
+.topbar-compact-button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
 }
 
 .workspace-content {

@@ -4,6 +4,13 @@ import type { OperationProgress } from "../api/operations";
 
 const props = defineProps<{
   operation: OperationProgress | null;
+  defaultText: string;
+  noticeText?: string;
+  noticeKind?: "info" | "error";
+}>();
+
+defineEmits<{
+  dismissNotice: [];
 }>();
 
 const hasKnownTotal = computed(
@@ -28,37 +35,92 @@ const elapsedLabel = computed(() => {
 </script>
 
 <template>
-  <section v-if="operation" class="operation-status" aria-live="polite">
-    <div class="operation-copy">
-      <strong>{{ operation.title }}</strong>
-      <span>{{ operation.phase }}</span>
-      <small v-if="operation.currentItem" :title="operation.currentItem">
-        {{ operation.currentItem }}
-      </small>
-    </div>
-
-    <div class="operation-progress">
-      <div v-if="hasKnownTotal" class="progress-track" aria-hidden="true">
-        <span :style="{ width: `${completionPercent}%` }" />
+  <!-- 固定高度单行状态栏：常态展示 MOD 安装/启用统计，执行任务或有实时结果时原地覆盖，避免界面跳动。 -->
+  <section
+    class="operation-status"
+    :class="{
+      'is-running': Boolean(operation),
+      'is-error': !operation && Boolean(noticeText) && noticeKind === 'error',
+      'is-notice': !operation && Boolean(noticeText) && noticeKind !== 'error',
+    }"
+    aria-live="polite"
+  >
+    <template v-if="operation">
+      <div class="operation-copy">
+        <span class="status-indicator running" aria-hidden="true"></span>
+        <strong>{{ operation.title }}</strong>
+        <span>{{ operation.phase }}</span>
+        <small v-if="operation.currentItem" :title="operation.currentItem">
+          {{ operation.currentItem }}
+        </small>
       </div>
-      <span v-if="hasKnownTotal" class="progress-count">
-        {{ operation.completed }} / {{ operation.total }}
-      </span>
-      <span class="elapsed">{{ elapsedLabel }}</span>
-    </div>
+
+      <div class="operation-progress">
+        <div v-if="hasKnownTotal" class="progress-track" aria-hidden="true">
+          <span :style="{ width: `${completionPercent}%` }" />
+        </div>
+        <span v-if="hasKnownTotal" class="progress-count">
+          {{ operation.completed }} / {{ operation.total }}
+        </span>
+        <span class="elapsed">{{ elapsedLabel }}</span>
+      </div>
+    </template>
+
+    <template v-else-if="noticeText">
+      <div class="operation-copy">
+        <span
+          class="status-indicator"
+          :class="noticeKind === 'error' ? 'error' : 'info'"
+          aria-hidden="true"
+        ></span>
+        <span class="notice-message" :title="noticeText">{{ noticeText }}</span>
+      </div>
+
+      <button
+        type="button"
+        class="dismiss-notice"
+        title="恢复默认统计显示"
+        aria-label="关闭提示"
+        @click="$emit('dismissNotice')"
+      >
+        ×
+      </button>
+    </template>
+
+    <template v-else>
+      <div class="operation-copy">
+        <span class="default-summary">{{ defaultText }}</span>
+      </div>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .operation-status {
   display: flex;
+  height: 32px;
+  min-height: 32px;
   min-width: 0;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 10px 24px;
-  border-bottom: 1px solid #bfddcf;
-  background: #edf7f1;
+  gap: 14px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--ui-border);
+  background: #f4f2ec;
+  transition: background 140ms ease;
+}
+
+.operation-status.is-running {
+  background: #f6efe7;
+}
+
+.operation-status.is-notice {
+  background: #f5efe7;
+}
+
+.operation-status.is-error {
+  background: #fbf0ee;
 }
 
 .operation-copy,
@@ -66,67 +128,40 @@ const elapsedLabel = computed(() => {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.status-indicator {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+.status-indicator.error {
+  background: var(--ui-red);
+}
+
+.status-indicator.running {
+  animation: status-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .operation-copy strong {
   flex: 0 0 auto;
-  color: #175c45;
-  font-size: 0.84rem;
-}
-
-.operation-copy span {
-  flex: 0 0 auto;
-  color: #2f6653;
-  font-size: 0.82rem;
-}
-
-.operation-copy small {
-  overflow: hidden;
-  color: #547268;
-  font-size: 0.78rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.operation-progress {
-  flex: 0 0 auto;
-}
-
-.progress-track {
-  width: 124px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 3px;
-  background: #cfe4d8;
-}
-
-.progress-track span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: #24745b;
-  transition: width 120ms ease-out;
-}
-
-.progress-count,
-.elapsed {
-  color: #547268;
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.operation-status {
-  min-height: 30px;
-  padding: 5px 20px;
-  border-bottom-color: var(--ui-border);
-  background: #151517;
-}
-
-.operation-copy strong {
-  color: #d9d4ff;
+  color: #8c4a32;
   font-size: 0.77rem;
+  font-weight: 700;
 }
 
 .operation-copy span,
@@ -134,36 +169,76 @@ const elapsedLabel = computed(() => {
 .progress-count,
 .elapsed {
   color: var(--ui-muted);
-  font-size: 0.73rem;
+  font-size: 0.76rem;
+}
+
+.operation-copy small,
+.notice-message,
+.default-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-message {
+  color: var(--ui-text-soft);
+  font-weight: 560;
+}
+
+.operation-status.is-error .notice-message {
+  color: var(--ui-red);
+}
+
+.default-summary {
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.operation-progress {
+  flex: 0 0 auto;
 }
 
 .progress-track {
+  width: 112px;
   height: 4px;
-  background: #2c2b31;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dfd8cc;
 }
 
 .progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
   background: var(--ui-accent);
+  transition: width 120ms ease-out;
 }
 
-@media (max-width: 760px) {
-  .operation-status {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 16px;
-  }
+.progress-count,
+.elapsed {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
-  .operation-copy {
-    width: 100%;
-  }
+.dismiss-notice {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ui-muted);
+  background: transparent;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
 
-  .operation-progress {
-    width: 100%;
-  }
-
-  .progress-track {
-    flex: 1;
-  }
+.dismiss-notice:hover {
+  color: var(--ui-text);
+  background: rgba(0, 0, 0, 0.06);
 }
 </style>

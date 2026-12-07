@@ -42,6 +42,13 @@ const sortOptions = [
   { value: "replacement", label: "替换目标" },
 ] as const;
 
+const hasActiveFilter = computed(
+  () =>
+    props.categoryFilter !== "all" ||
+    props.statusFilter !== "all" ||
+    props.conflictFilter !== "all",
+);
+
 const filterSummary = computed(() => {
   const labels: string[] = [];
   if (props.categoryFilter !== "all") {
@@ -100,13 +107,15 @@ function toggleSortDirection() {
         <button
           type="button"
           class="toolbar-disclosure-trigger"
+          :class="{ 'has-active': hasActiveFilter }"
+          :title="`筛选：${filterSummary}`"
           :aria-expanded="expandedSection === 'filter'"
           aria-controls="mod-filter-panel"
           @click="toggleSection('filter')"
         >
           <UiIcon name="filter" />
           <span class="toolbar-disclosure-title">筛选</span>
-          <span class="toolbar-disclosure-summary">{{ filterSummary }}</span>
+          <span v-if="hasActiveFilter" class="active-dot" aria-hidden="true"></span>
           <UiIcon name="chevron" class="toolbar-disclosure-chevron" :class="{ expanded: expandedSection === 'filter' }" />
         </button>
 
@@ -154,13 +163,13 @@ function toggleSortDirection() {
         <button
           type="button"
           class="toolbar-disclosure-trigger"
+          :title="`排序：${sortSummary}`"
           :aria-expanded="expandedSection === 'sort'"
           aria-controls="mod-sort-panel"
           @click="toggleSection('sort')"
         >
           <UiIcon name="sort" />
           <span class="toolbar-disclosure-title">排序</span>
-          <span class="toolbar-disclosure-summary">{{ sortSummary }}</span>
           <UiIcon name="chevron" class="toolbar-disclosure-chevron" :class="{ expanded: expandedSection === 'sort' }" />
         </button>
 
@@ -221,24 +230,21 @@ function toggleSortDirection() {
 <style scoped>
 .mod-browser-controls {
   position: relative;
-  z-index: 10;
-  margin-top: 4px;
+  z-index: 25;
   display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  justify-content: space-between;
+  gap: 7px;
+  align-items: center;
 }
 
 .toolbar-disclosure-row {
   display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  margin-left: auto;
+  gap: 7px;
+  align-items: center;
 }
 
 .toolbar-search-field {
-  width: min(420px, 42%);
-  flex: 0 1 420px;
+  width: 210px;
+  flex: 0 1 210px;
 }
 
 .toolbar-disclosure {
@@ -246,43 +252,42 @@ function toggleSortDirection() {
 }
 
 .toolbar-disclosure-trigger {
-  display: grid;
-  min-width: 232px;
-  height: 38px;
-  grid-template-columns: 16px auto minmax(0, 1fr) 16px;
-  gap: 8px;
+  display: inline-flex;
+  height: 32px;
+  gap: 5px;
   align-items: center;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid var(--ui-border-strong);
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--ui-text-soft);
   background: var(--ui-surface);
   font: inherit;
-  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .toolbar-disclosure-trigger:hover,
-.toolbar-disclosure.expanded .toolbar-disclosure-trigger {
+.toolbar-disclosure.expanded .toolbar-disclosure-trigger,
+.toolbar-disclosure-trigger.has-active {
   border-color: #c5b5a8;
   background: #f9f5f0;
 }
 
 .toolbar-disclosure-title {
-  font-size: 0.83rem;
-  font-weight: 700;
+  font-size: 0.78rem;
+  font-weight: 650;
 }
 
-.toolbar-disclosure-summary {
-  overflow: hidden;
-  color: var(--ui-muted);
-  font-size: 0.77rem;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
 }
 
 .toolbar-disclosure-chevron {
+  width: 14px;
+  height: 14px;
   transition: transform 140ms ease;
 }
 
@@ -292,12 +297,12 @@ function toggleSortDirection() {
 
 .toolbar-popover {
   position: absolute;
-  z-index: 20;
+  z-index: 40;
   top: calc(100% + 7px);
-  left: 0;
+  right: 0;
   display: grid;
   gap: 10px;
-  width: 470px;
+  width: 450px;
   padding: 11px;
   border: 1px solid var(--ui-border-strong);
   border-radius: 8px;
@@ -307,15 +312,20 @@ function toggleSortDirection() {
 
 .search-field {
   display: flex;
-  height: 36px;
+  height: 32px;
   min-width: 0;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: 6px;
+  padding: 0 9px;
   border: 1px solid var(--ui-border-strong);
   border-radius: 6px;
   color: var(--ui-muted);
   background: #ffffff;
+}
+
+.search-field :deep(.ui-icon) {
+  width: 14px;
+  height: 14px;
 }
 
 .search-field input {
@@ -329,7 +339,7 @@ function toggleSortDirection() {
   color: var(--ui-text);
   background: transparent;
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
 }
 
 .filter-grid {

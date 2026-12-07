@@ -164,6 +164,8 @@ const selectedRemapGroupKey = ref("");
 const selectedRemapTargetId = ref("");
 const remapTargetSearchQuery = ref("");
 const remapArmorRank = ref<ArmorRankSection>("lowHighRank");
+// 防具改绑目标开关：控制是否显示已被其它已启用 MOD 替换的防具模型。
+const showEnabledReplacedArmorTargets = ref(true);
 const manualSlingerTargetId = ref("");
 const remapSaveWarnings = ref<string[]>([]);
 const remapError = ref("");
@@ -781,6 +783,21 @@ const selectedConflictGroup = computed(() =>
 const selectedRemapGroup = computed(() =>
   remapDetails.value?.groups.find((group) => group.groupKey === selectedRemapGroupKey.value),
 );
+const enabledReplacedArmorModelIds = computed(() => {
+  const occupied = new Set<string>();
+  const currentModId = remapDetails.value?.modId;
+  for (const mod of installedMods.value) {
+    if (!mod.enabled || mod.id === currentModId) {
+      continue;
+    }
+    for (const replacement of mod.modelReplacements) {
+      if (replacement.modelKind === "armor" && replacement.modelId) {
+        occupied.add(replacement.modelId.toLowerCase());
+      }
+    }
+  }
+  return occupied;
+});
 const filteredRemapTargets = computed(() => {
   const group = selectedRemapGroup.value;
   if (!group) {
@@ -790,11 +807,16 @@ const filteredRemapTargets = computed(() => {
   let candidates = group.targets;
   if (group.modelKind === "armor") {
     const activeRank = remapArmorRank.value;
+    const occupiedIds = enabledReplacedArmorModelIds.value;
+    const includeOccupied = showEnabledReplacedArmorTargets.value;
     candidates = group.targets
       .filter((target) => {
-        // 保留当前已选目标，避免切换位阶或搜索后原生 select 丢失已选值。
+        // 保留当前已选目标，避免切换位阶、占用开关或搜索后原生 select 丢失已选值。
         if (target.targetId === selectedRemapTargetId.value) {
           return true;
+        }
+        if (!includeOccupied && occupiedIds.has(target.modelId.toLowerCase())) {
+          return false;
         }
         const entry = armorMenuOrderEntry(target.modelId);
         // 未收录在外观菜单顺序表中的特殊防具默认归入上下位末尾，确保不会无法选择。
@@ -3032,14 +3054,6 @@ onBeforeUnmount(() => {
           >
             自动分组
           </button>
-          <button
-            type="button"
-            class="secondary-button danger-button topbar-compact-button"
-            :disabled="isRestoringAll || !installedMods.length"
-            @click="restoreAllInstalledMods"
-          >
-            {{ isRestoringAll ? "还原中" : "一键还原" }}
-          </button>
         </template>
       </AppTopbar>
       <OperationStatusBar
@@ -3061,9 +3075,20 @@ onBeforeUnmount(() => {
           <h2>游戏目录</h2>
           <p>{{ gameStatusMessage }}</p>
         </div>
-        <button type="button" :disabled="isLoadingGame" @click="autoDetectGameDirectory">
-          {{ isLoadingGame ? "处理中" : "自动检测" }}
-        </button>
+        <div class="section-actions">
+          <button
+            type="button"
+            class="secondary-button danger-button"
+            :disabled="isRestoringAll || !installedMods.length"
+            title="停用所有已启用 MOD 并清理已部署到游戏目录的文件，恢复纯净游戏状态"
+            @click="restoreAllInstalledMods"
+          >
+            {{ isRestoringAll ? "还原中" : "还原纯净游戏" }}
+          </button>
+          <button type="button" :disabled="isLoadingGame" @click="autoDetectGameDirectory">
+            {{ isLoadingGame ? "处理中" : "自动检测" }}
+          </button>
+        </div>
       </div>
 
       <form class="path-form" @submit.prevent="saveManualPath">
@@ -3879,32 +3904,47 @@ onBeforeUnmount(() => {
               <label for="remap-target-select">替换模型</label>
               <div
                 v-if="selectedRemapGroup.modelKind === 'armor'"
-                class="remap-rank-switch"
-                role="tablist"
-                aria-label="选择防具位阶"
+                class="remap-armor-controls"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  title="上下位（初阶／进阶）"
-                  :aria-selected="remapArmorRank === 'lowHighRank'"
-                  :class="{ active: remapArmorRank === 'lowHighRank' }"
-                  :disabled="isApplyingRemap || remapDetails.enabled"
-                  @click="remapArmorRank = 'lowHighRank'"
+                <div
+                  class="remap-rank-switch"
+                  role="tablist"
+                  aria-label="选择防具位阶"
                 >
-                  上下位
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  title="大师位（Master）"
-                  :aria-selected="remapArmorRank === 'masterRank'"
-                  :class="{ active: remapArmorRank === 'masterRank' }"
-                  :disabled="isApplyingRemap || remapDetails.enabled"
-                  @click="remapArmorRank = 'masterRank'"
+                  <button
+                    type="button"
+                    role="tab"
+                    title="上下位（初阶／进阶）"
+                    :aria-selected="remapArmorRank === 'lowHighRank'"
+                    :class="{ active: remapArmorRank === 'lowHighRank' }"
+                    :disabled="isApplyingRemap || remapDetails.enabled"
+                    @click="remapArmorRank = 'lowHighRank'"
+                  >
+                    上下位
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    title="大师位（Master）"
+                    :aria-selected="remapArmorRank === 'masterRank'"
+                    :class="{ active: remapArmorRank === 'masterRank' }"
+                    :disabled="isApplyingRemap || remapDetails.enabled"
+                    @click="remapArmorRank = 'masterRank'"
+                  >
+                    大师位
+                  </button>
+                </div>
+                <label
+                  class="remap-occupied-toggle"
+                  title="是否显示已被其它已启用 MOD 替换的防具模型"
                 >
-                  大师位
-                </button>
+                  <input
+                    v-model="showEnabledReplacedArmorTargets"
+                    type="checkbox"
+                    :disabled="isApplyingRemap || remapDetails.enabled"
+                  />
+                  <span>显示已启用占用</span>
+                </label>
               </div>
             </div>
             <select
@@ -3915,7 +3955,12 @@ onBeforeUnmount(() => {
             >
               <option value="">恢复默认</option>
               <option v-for="target in filteredRemapTargets" :key="target.targetId" :value="target.targetId">
-                {{ remapTargetOptionLabel(selectedRemapGroup, target.targetId) }}
+                {{ remapTargetOptionLabel(selectedRemapGroup, target.targetId) }}{{
+                  selectedRemapGroup.modelKind === "armor" &&
+                  enabledReplacedArmorModelIds.has(target.modelId.toLowerCase())
+                    ? "（已启用占用）"
+                    : ""
+                }}
               </option>
               <option v-if="selectedRemapGroup.allowsManualTarget" :value="MANUAL_SLINGER_TARGET">
                 其他飞翔爪编号
@@ -5900,6 +5945,33 @@ button.danger:hover:not(:disabled) {
   color: var(--ui-muted);
   font-size: 0.78rem;
   font-weight: 700;
+}
+
+.remap-armor-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.remap-occupied-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-muted);
+  font-size: 0.74rem;
+  font-weight: 560;
+  cursor: pointer;
+  user-select: none;
+}
+
+.remap-occupied-toggle input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
 }
 
 .remap-rank-switch {

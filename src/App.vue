@@ -3524,6 +3524,7 @@ onBeforeUnmount(() => {
 
     <FloatingAgentPanel
       :open="isAgentPanelOpen"
+      :operation-busy="isOperationInProgress"
       @open-panel="isAgentPanelOpen = true"
       @close="isAgentPanelOpen = false"
       @open-settings="activeView = 'settings'"

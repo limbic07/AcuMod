@@ -125,6 +125,7 @@ enum AgentPlanAction {
     ConflictOrder {
         group_id: String,
         participant_order: Vec<String>,
+        allow_untracked_overwrite: bool,
     },
     ModelRemap {
         mod_id: String,
@@ -293,6 +294,16 @@ impl AgentCoordinator {
         plans.retain(|_, stored| stored.public.expires_at_unix_seconds > now);
         plans.insert(public.plan_id.clone(), plan);
         Ok(public)
+    }
+
+    fn peek_plan(&self, plan_id: &str) -> Result<StoredAgentActionPlan, String> {
+        self.inner
+            .plans
+            .lock()
+            .map_err(|_| "AI 操作计划状态不可用，请重启 Acumod 后重试。".to_string())?
+            .get(plan_id)
+            .cloned()
+            .ok_or_else(|| "操作计划不存在、已取消或已经执行。".to_string())
     }
 
     fn take_plan(&self, plan_id: &str) -> Result<StoredAgentActionPlan, String> {
@@ -569,7 +580,11 @@ pub(crate) fn create_conflict_order_plan(
             }
         })
         .collect::<Vec<_>>();
-    let preview = mod_library::preview_apply_conflict_order(app, group_id.clone())?;
+    let preview = mod_library::preview_apply_conflict_order_with_order(
+        app,
+        group_id.clone(),
+        &participant_order,
+    )?;
     let mut warnings = preview.warnings;
     if preview.requires_overwrite_confirmation {
         warnings.push("应用顺序时会覆盖游戏目录中未被 Acumod 记录的文件。".to_string());
@@ -589,6 +604,7 @@ pub(crate) fn create_conflict_order_plan(
         AgentPlanAction::ConflictOrder {
             group_id,
             participant_order,
+            allow_untracked_overwrite: preview.requires_overwrite_confirmation,
         },
     )?;
     coordinator.store_plan(plan)
@@ -627,7 +643,7 @@ pub(crate) fn create_model_remap_plan(
         "修改替换模型".to_string(),
         "modelRemap",
         format!(
-            "将修改“{}”分组，重写 {} 个本地 MOD 文件。",
+            "将修改“{}”分组的改绑配置（仅更新清单，不改写本地库原文件），涉及 {} 个有效部署路径。",
             group.sub_kind, preview.changed_file_count
         ),
         vec![target],
@@ -647,18 +663,25 @@ pub async fn confirm_agent_action_plan(
     coordinator: AgentCoordinator,
     plan_id: String,
 ) -> Result<AgentActionResult, String> {
-    let stored = coordinator.take_plan(&plan_id)?;
-    if stored.public.expires_at_unix_seconds <= unix_seconds_now()? {
+    // 先读取计划并校验有效期，避免获取后台任务锁失败时把计划提前销毁导致无法重试。
+    let preview_plan = coordinator.peek_plan(&plan_id)?;
+    if preview_plan.public.expires_at_unix_seconds <= unix_seconds_now()? {
+        let _ = coordinator.take_plan(&plan_id);
         return Err("操作计划已过期，请让 AI 根据当前状态重新生成。".to_string());
     }
 
-    let (kind, title) = match stored.action {
+    let (kind, title) = match preview_plan.action {
         AgentPlanAction::BatchMods { .. } => ("agentBatchMods", "正在执行 AI 批量操作"),
         AgentPlanAction::ConflictOrder { .. } => ("agentConflictOrder", "正在应用 AI 冲突优先级"),
         AgentPlanAction::ModelRemap { .. } => ("agentModelRemap", "正在应用 AI 模型改绑"),
     };
     let worker_app = app.clone();
+    let worker_coordinator = coordinator.clone();
     run_blocking_operation(app, kind, title, move |progress| {
+        let stored = worker_coordinator.take_plan(&plan_id)?;
+        if stored.public.expires_at_unix_seconds <= unix_seconds_now()? {
+            return Err("操作计划已过期，请让 AI 根据当前状态重新生成。".to_string());
+        }
         let current_version = state_version_for_action(&worker_app, &stored.action)?;
         validate_plan_state_version(&stored.public.state_version, &current_version)?;
         execute_stored_plan(&worker_app, stored, &progress)
@@ -708,13 +731,24 @@ fn execute_stored_plan(
         AgentPlanAction::ConflictOrder {
             group_id,
             participant_order,
+            allow_untracked_overwrite,
         } => {
+            let preview = mod_library::preview_apply_conflict_order_with_order(
+                app,
+                group_id.clone(),
+                &participant_order,
+            )?;
+            if preview.requires_overwrite_confirmation && !allow_untracked_overwrite {
+                return Err(
+                    "游戏目录中出现了计划生成时尚未存在的未纳管文件，已拒绝自动覆盖，请重新生成计划。"
+                        .to_string(),
+                );
+            }
             mod_library::set_conflict_participant_order(app, group_id.clone(), participant_order)?;
-            let preview = mod_library::preview_apply_conflict_order(app, group_id.clone())?;
             let result = mod_library::apply_conflict_order_with_progress(
                 app,
                 group_id,
-                preview.requires_overwrite_confirmation,
+                allow_untracked_overwrite,
                 progress,
             )?;
             Ok(AgentActionResult {

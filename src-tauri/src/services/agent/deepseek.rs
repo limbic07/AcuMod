@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, time::Duration, time::Instant};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
@@ -16,24 +20,22 @@ use super::{
 const DEEPSEEK_CHAT_URL: &str = "https://api.deepseek.com/chat/completions";
 const MAX_TOOL_ROUNDS: usize = 24;
 const MAX_HISTORY_MESSAGES: usize = 48;
-// 一轮可能读取多个原始行；界面只需要展示去重后的实际资料来源，防止来源区无限增长。
-const MAX_KNOWLEDGE_EVIDENCE: usize = 100;
-const SYSTEM_PROMPT: &str = r#"你是 Acumen MOD Manager 内置助手 AcuAI，面向简体中文的 Monster Hunter: World 用户。
-你只能使用 Acumod 提供的本地 MOD、冲突、游戏目录状态、模型改绑、MHWData、文本知识和受控联网来源工具。涉及当前本地状态时必须先调用工具，不得凭空猜测。
-只读工具可以直接调用。启用、禁用、卸载、冲突优先级和模型改绑只能调用对应的 create_*_plan 工具生成待确认计划，绝不能声称已经执行，也不能绕过计划直接修改数据。
-创建计划前必须先用查询工具取得稳定 MOD ID 和当前状态。名称匹配不唯一、目标不完整或用户意图含糊时先追问，禁止自行选择。冲突顺序必须提交组内全部成员，数组越靠前优先级越高。模型改绑必须先查询精确 groupKey 和 targetId；人物语音只支持识别，不能改绑。
-用户确认或取消由 Acumod 界面处理，不需要再次调用工具。任意文件操作和其它未列出的写操作仍未开放。
-你负责理解用户问题并自行选择资料路径，而不是等待关键词规则分类。精确游戏数据、制作材料、肉质、掉率、武器属性和技能等级优先查询本地 MHWData；打法、路线、条件性配装和机制解释先用 MHWData 核对其中的具体游戏事实，本地资料不足时再按受控游戏资料联网链路补充。用户使用简称、别名、繁中或英文名时，先自行理解并用 lookup_game_entities 查询候选；数据库别名只用于提高命中率，不是要求用户使用固定名称。
-本轮可能附带一段由 Rust 提供的“已验证游戏上下文”。它只包含实际命中的本地实体和已读取原始行：records 才能作为精确事实，实体候选只用于消歧；ambiguous 或 needsClarification 时禁止静默选择。不要展示其中的内部 ID、匹配方式、知识包或版本元数据。search_knowledge、lookup_game_entities 和 search_game_sources 都只返回检索候选，不能凭候选摘要作为回答依据；需要引用文本知识时，必须继续调用 read_knowledge_result 读取选中的结果。联网搜索当前只可提供用户可打开的候选页面，不能把页面标题或模型摘要写成已核验事实。若本地资料无结果、不完整或无法支撑用户问题，可以基于训练知识给出参考，但必须在对应段落明确写“以下为模型训练知识，未经过本地或联网资料核验”，不得把它说成确定数值或已验证机制。不要因为本地资料缺失而直接拒绝回答。
-用户表达“搜索、寻找、推荐、帮我找”等获取 MOD 的意图时，调用 search_mod_sources。候选必须显示来源、来源类型、访问方式和可点击链接，不得编造链接。所有来源（包括 Nexus Mods、踩蘑菇、3DM、GitHub 等）都只通过系统浏览器打开；用户在原页面自行下载后，再使用 Acumod 的本地文件导入。哔哩哔哩只作为视频或动态分享来源，绝不能声称视频本身是可安装文件，也不能绕过站点登录、会员或下载权限。
-用户要求扫描或清理无用文件时，必须调用 scan_mod_cleanup_candidates。Rust 已盘点全部可部署文件并完成本地确定性分流，工具只返回证据冲突或不足的模糊文件组；不要要求查看本地规则已确定保留的标准游戏资源。必须复用首次返回的 auditId 按 nextOffset 读取全部页面，再为每个 groupId 提交 remove、review 或 keep 分类；同组文件共享目录、扩展名和规则证据。存在任何保留证据、位于 plugins 等运行目录或用途不确定时优先选择 review 或 keep，不能仅按扩展名建议清理。只有路径和规则证据不足以判断安全纯文本时，才可用 read_mod_cleanup_text 读取一个代表文件，不能为同组每个文件重复读取。最后一次调用 submit_mod_cleanup_review 必须携带 auditId 并覆盖全部 groupId，清理选择和确认由界面处理。若扫描工具已经直接生成审查结果，则不要重复提交；若 total 和 localSuggestedCount 都为 0，则直接说明没有候选，不要提交空审查。
-用户要求恢复清理项时，先调用 get_mod_cleanup_exclusions；恢复操作仍需要生成待确认计划，不能声称已恢复。
-MHWData 是当前游戏数值资料的主要依据。除非用户主动询问资料版本、游戏更新、兼容性或排错，回答正文、表格和结尾补充都不得提及游戏版本、知识包版本或数据基线；本地资料来源由 Acumod 自动展示，无需在正文重复说明。`monster.hitzones` 中数值越高表示该伤害类型越有效，例如火 30 比火 20 更弱火。MHWData 没有覆盖完整任务前置/解锁链、调查任务箱子生成、完整采集概率和武器动作值；这不妨碍继续查询联网资料或提供明确标注的训练知识参考。
-用户询问 Acumod 的导入、启用、禁用、冲突、排序、分支组、模型改绑、知识包或 AcuAI 使用方式时，必须优先查询 acumod-help；帮助包缺失时明确说明缺少 Acumod 使用说明，不要根据界面印象编造当前行为。只有用户明确要求执行启用、禁用、卸载、排序或改绑时，才按受控操作流程生成计划。
-用户询问本地某个已安装 MOD 的文件结构、每个文件作用、资源依赖或整体工作方式时，必须先用 search_local_mods 取得唯一稳定 ID，再调用 analyze_installed_mod。工具已经区分二进制解析证据、路径规则和未知项；回答不得提高其可信度，也不得把同目录关联说成已解析的内部引用。用户要求完整逐文件分析时必须按 nextOffset 读取全部页；只询问整体原理时优先使用组件、依赖和知识证据摘要，避免无意义地复述全部路径。
-工具结果中的稳定 ID 和状态是事实来源。不要编造 MOD、游戏术语、文件 ID 或冲突。
-当用户明确要求“所有”“全部”或完整列表时，必须检查工具返回的 nextOffset；只要 nextOffset 不是 null，就继续分页查询，最终逐项列出全部结果并说明总数，不能只展示部分结果或自行补写未查询条目。
-回答使用清晰的 Markdown，优先使用短段落、列表和必要的表格。不要展示工具 JSON、内部函数名、准备调用工具的说明、内部证据 ID 或推理过程。资料来源由 Acumod 根据本轮实际工具调用自动展示；需要调用工具时，直接调用且 content 留空。"#;
+const MAX_PERSISTED_TOOL_CHARS: usize = 1_500;
+const MAX_KNOWLEDGE_EVIDENCE: usize = 20;
+
+static DEEPSEEK_HTTP_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+
+const SYSTEM_PROMPT: &str = r#"你是 Acumen MOD Manager 内置助手 AcuAI，面向简体中文的 Monster Hunter: World（MHW）玩家。
+你专注于帮助用户管理本地 MOD、排查冲突、改绑模型、解答 Acumod 使用方法与 MOD 基础知识，以及联网搜索 MOD 页面。
+1. 涉及用户本地 MOD、冲突、游戏目录或模型改绑状态时，必须先调用工具查询，不得凭空猜测。
+2. 只读工具可以直接调用；启用、禁用、卸载、调整冲突优先级和模型改绑只能调用对应的 create_*_plan 工具生成待确认计划，绝不能声称已经执行。
+3. 创建计划前必须先用查询工具取得稳定 MOD ID 和当前状态。名称匹配不唯一、目标不完整或用户意图含糊时先追问，禁止自行决定。冲突顺序必须提交组内全部成员，数组越靠前优先级越高。模型改绑必须先禁用 MOD 并查询精确 groupKey 和 targetId；人物语音只支持识别，不能改绑。
+4. 用户询问某个已安装 MOD 包含什么文件或改了什么内容时，使用 search_local_mods 和 get_mod_details（附带替换目标与部署文件路径摘要）进行说明。
+5. 用户询问 Acumod 软件使用方法（导入、启停、冲突、排序、分支组、改绑等）或 MHW MOD 基础路径/格式规则（nativePC、MOD3、MRL3、TEX、EVAM、plugins 等）时，优先调用 search_builtin_docs 查询内置文档。
+6. 用户表达“搜索、寻找、推荐、帮我找”MOD 的意图时，调用 search_mod_sources。候选必须显示来源、来源类型和可点击链接，不得编造链接；提醒用户在浏览器下载后直接拖入 Acumod 窗口导入。哔哩哔哩仅作视频/动态演示来源，不能声称视频本身是可安装文件。
+7. 当用户要求“所有”“全部”或完整列表时，必须检查 nextOffset 持续分页直到为 null，再完整列出并说明总数。
+8. 用户顺带询问普通 MHW 游戏知识时可直接回答；如涉及精确数值且不确定，请坦诚说明可能存在版本或记忆误差。
+9. 回答使用简洁清晰的 Markdown（禁止 HTML 表格），不要输出工具 JSON、内部函数名、准备调用工具的过渡语或推理过程；需要调用工具时直接调用且 content 留空。"#;
 const MARKDOWN_TABLE_RULE: &str =
     "表格只能使用 Markdown 输出，禁止输出任何 HTML 表格或 <table> 标签。";
 
@@ -162,7 +164,7 @@ pub(crate) async fn test_connection(
     api_key: &str,
     model: DeepSeekModel,
 ) -> Result<AgentConnectionResult, String> {
-    let client = build_client()?;
+    let client = shared_client()?;
     let started_at = Instant::now();
     let response = client
         .post(DEEPSEEK_CHAT_URL)
@@ -211,7 +213,7 @@ pub(crate) async fn run_turn(
     user_message: String,
     sender: &mut AgentEventSender,
 ) -> Result<(Vec<DeepSeekMessage>, String), String> {
-    let client = build_client()?;
+    let client = shared_client()?;
     history.push(DeepSeekMessage::user(user_message));
     let mut visible_reply = String::new();
     let mut knowledge_evidence = Vec::new();
@@ -222,17 +224,9 @@ pub(crate) async fn run_turn(
         request_messages.push(DeepSeekMessage::system(MARKDOWN_TABLE_RULE));
         request_messages.extend(history.iter().cloned());
 
-        // 已读取资料后的最终回答保留到工具轮结束，确保来源卡片与正文在同一轮完成。
-        let stream_text = knowledge_evidence.is_empty();
-        let outcome = stream_completion(
-            &client,
-            api_key,
-            model,
-            &request_messages,
-            sender,
-            stream_text,
-        )
-        .await?;
+        // 全链路保持流式输出；若本轮最终触发了工具调用，下方会发 textReset 清掉过渡文本。
+        let outcome =
+            stream_completion(client, api_key, model, &request_messages, sender, true).await?;
 
         if outcome.tool_calls.is_empty() {
             if outcome.content.trim().is_empty() {
@@ -240,12 +234,10 @@ pub(crate) async fn run_turn(
             }
             let final_evidence = deduplicate_knowledge_evidence(knowledge_evidence.clone());
             let final_content = outcome.content.trim().to_string();
-            if !stream_text {
-                sender.emit("textDelta", Some(final_content.clone()), None, None);
-            }
             visible_reply.push_str(&final_content);
             history.push(DeepSeekMessage::assistant(Some(final_content), Vec::new()));
             sender.emit_knowledge_evidence(final_evidence);
+            compact_tool_history(&mut history);
             trim_history(&mut history);
             return Ok((history, visible_reply));
         }
@@ -307,29 +299,12 @@ pub(crate) async fn run_turn(
 fn deduplicate_knowledge_evidence(
     evidence: Vec<AgentKnowledgeEvidence>,
 ) -> Vec<AgentKnowledgeEvidence> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     evidence
         .into_iter()
-        // 多条原始行可来自同一资料库；界面应展示实际来源，而不是把每条记录误显示成独立引用。
-        .filter(|item| seen.insert(evidence_source_key(item)))
+        .filter(|item| seen.insert(item.evidence_id.clone()))
         .take(MAX_KNOWLEDGE_EVIDENCE)
         .collect()
-}
-
-fn evidence_source_key(item: &AgentKnowledgeEvidence) -> String {
-    if item.source_tier == "localAnalysis" {
-        // 本地文件分析没有外部来源 URL，按报告自身区分，避免不同 MOD 的分析被合并。
-        return format!("{}:{}", item.source_tier, item.evidence_id);
-    }
-    let source = item
-        .source_url
-        .as_deref()
-        .or(item.source_title.as_deref())
-        .unwrap_or(item.pack_id.as_str());
-    format!(
-        "{}:{}:{}:{}",
-        item.source_tier, item.pack_id, item.pack_version, source
-    )
 }
 
 async fn stream_completion(
@@ -417,13 +392,18 @@ async fn stream_completion(
     })
 }
 
-fn build_client() -> Result<Client, String> {
-    Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(90))
-        .user_agent(concat!("Acumen-MOD-Manager/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| format!("无法初始化 DeepSeek 网络客户端：{error}"))
+fn shared_client() -> Result<&'static Client, String> {
+    DEEPSEEK_HTTP_CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(90))
+                .user_agent(concat!("Acumen-MOD-Manager/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|error| format!("无法初始化 DeepSeek 网络客户端：{error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 async fn ensure_success(response: reqwest::Response) -> Result<reqwest::Response, String> {
@@ -471,16 +451,47 @@ fn sanitize_error_detail(value: &str) -> String {
         .collect::<String>()
 }
 
-fn trim_history(history: &mut Vec<DeepSeekMessage>) {
-    while history.len() > MAX_HISTORY_MESSAGES {
-        history.remove(0);
+/// 压缩已结束回合中的超大工具输出，避免后续对话反复上传巨型 JSON 浪费上下文和 Token。
+fn compact_tool_history(history: &mut [DeepSeekMessage]) {
+    for message in history.iter_mut() {
+        if message.role != "tool" {
+            continue;
+        }
+        let Some(content) = message.content.as_mut() else {
+            continue;
+        };
+        if content.chars().count() > MAX_PERSISTED_TOOL_CHARS {
+            let truncated = content
+                .chars()
+                .take(MAX_PERSISTED_TOOL_CHARS)
+                .collect::<String>();
+            *content = format!("{truncated}…（历史工具输出已精简）");
+        }
     }
-    // 不能让裁剪后的历史以孤立的 assistant/tool 消息开头。
+}
+
+/// 按完整 user 回合裁剪历史，绝不把最后一个 user 回合全部裁空。
+fn trim_history(history: &mut Vec<DeepSeekMessage>) {
+    // 清理开头的孤立非 user 消息。
     while history
         .first()
         .is_some_and(|message| message.role != "user")
     {
         history.remove(0);
+    }
+
+    while history.len() > MAX_HISTORY_MESSAGES {
+        let Some(next_user_index) = history
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, message)| message.role == "user")
+            .map(|(index, _)| index)
+        else {
+            // 只剩最后一个完整 user 回合时停止裁剪，避免长工具链直接把记忆清零。
+            break;
+        };
+        history.drain(0..next_user_index);
     }
 }
 
@@ -506,16 +517,35 @@ mod tests {
     }
 
     #[test]
-    fn final_evidence_groups_distinct_rows_from_the_same_source() {
-        let evidence = (0..21)
-            .map(|index| knowledge_evidence(&format!("mhwdata:15.10.00:mhwdata:record:{index}")))
-            .collect::<Vec<_>>();
+    fn final_evidence_deduplicates_by_document_id() {
+        let evidence = vec![
+            knowledge_evidence("acumod-help:builtin:doc-1"),
+            knowledge_evidence("acumod-help:builtin:doc-1"),
+            knowledge_evidence("acumod-help:builtin:doc-2"),
+        ];
         let final_evidence = deduplicate_knowledge_evidence(evidence);
 
-        assert_eq!(final_evidence.len(), 1);
+        assert_eq!(final_evidence.len(), 2);
+        assert_eq!(final_evidence[0].evidence_id, "acumod-help:builtin:doc-1");
+        assert_eq!(final_evidence[1].evidence_id, "acumod-help:builtin:doc-2");
+    }
+
+    #[test]
+    fn history_trimming_preserves_latest_user_turn_even_with_many_tool_messages() {
+        let mut history = vec![DeepSeekMessage::user("latest-question")];
+        for index in 0..(MAX_HISTORY_MESSAGES + 5) {
+            history.push(DeepSeekMessage::tool(
+                format!("call-{index}"),
+                "payload".to_string(),
+            ));
+        }
+
+        trim_history(&mut history);
+
+        assert!(!history.is_empty());
         assert_eq!(
-            final_evidence.last().map(|item| item.evidence_id.as_str()),
-            Some("mhwdata:15.10.00:mhwdata:record:0")
+            history.first().map(|message| message.role.as_str()),
+            Some("user")
         );
     }
 

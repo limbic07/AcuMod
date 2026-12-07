@@ -34,6 +34,7 @@ interface VisibleActionPlan {
 
 const props = defineProps<{
   open: boolean;
+  operationBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -54,6 +55,8 @@ const activePlanId = ref("");
 const messageList = ref<HTMLElement | null>(null);
 const shouldAutoScroll = ref(true);
 let nextMessageId = 1;
+let pendingRenderFrame: number | null = null;
+let pendingRenderMessage: ChatMessage | null = null;
 const markdown = new MarkdownIt({
   html: false,
   breaks: true,
@@ -80,6 +83,21 @@ function renderAssistantMarkdown(message: ChatMessage) {
     message.renderedHtml = "";
     error.value = "AcuAI 回答的 Markdown 渲染失败，已保留原始文本。";
   }
+}
+
+/** 流式输出期间按帧节流渲染 Markdown，避免原始符号闪烁和最后整块跳动。 */
+function scheduleStreamingMarkdownRender(message: ChatMessage) {
+  pendingRenderMessage = message;
+  if (pendingRenderFrame !== null) {
+    return;
+  }
+  pendingRenderFrame = requestAnimationFrame(() => {
+    pendingRenderFrame = null;
+    if (pendingRenderMessage) {
+      renderAssistantMarkdown(pendingRenderMessage);
+      pendingRenderMessage = null;
+    }
+  });
 }
 
 async function openMarkdownLink(event: MouseEvent) {
@@ -133,6 +151,7 @@ function applyAgentEvent(event: AgentEvent, assistant: ChatMessage) {
   }
   if (event.kind === "textDelta" && event.text) {
     assistant.text += event.text;
+    scheduleStreamingMarkdownRender(assistant);
     void scrollToLatest();
   }
   if (event.kind === "started" || event.kind === "toolStarted" || event.kind === "toolFinished") {
@@ -269,7 +288,7 @@ function planExpiryLabel(plan: AgentActionPlan) {
 }
 
 async function confirmPlan(item: VisibleActionPlan) {
-  if (activePlanId.value || item.status !== "pending") {
+  if (activePlanId.value || props.operationBusy || item.status !== "pending") {
     return;
   }
   activePlanId.value = item.plan.planId;
@@ -282,9 +301,15 @@ async function confirmPlan(item: VisibleActionPlan) {
     item.status = result.status;
     emit("workspaceChanged");
   } catch (value) {
-    // 后端计划在确认时即被消费；状态漂移或业务失败后必须重新生成，不能重复提交旧计划。
-    item.status = "failed";
-    item.error = visibleError(value);
+    const message = visibleError(value);
+    item.error = message;
+    if (message.startsWith("正在执行")) {
+      // 仅因后台有其它任务在运行而暂未消费计划，保留待确认状态允许稍后重试。
+      item.status = "pending";
+    } else {
+      item.status = "failed";
+      emit("workspaceChanged");
+    }
   } finally {
     activePlanId.value = "";
   }
@@ -382,12 +407,12 @@ watch(
           <div class="chat-message" :class="message.role">
             <span>{{ message.role === "user" ? "你" : "AcuAI" }}</span>
             <div
-              v-if="message.role === 'assistant' && message.complete !== false"
+              v-if="message.role === 'assistant'"
               class="message-content markdown-body"
               @click="openMarkdownLink"
               v-html="renderedMarkdown(message)"
             />
-            <p v-else>{{ message.text || "正在整理回答..." }}</p>
+            <p v-else>{{ message.text }}</p>
           </div>
 
           <details
@@ -442,7 +467,7 @@ watch(
           <details open>
             <summary>查看全部目标（{{ item.plan.targetCount }}）</summary>
             <ol class="plan-targets">
-              <li v-for="target in item.plan.targets" :key="target.modId">
+              <li v-for="target in item.plan.targets" :key="`${target.modId}:${target.detail}`">
                 <strong>{{ target.name }}</strong>
                 <span>{{ target.detail }}</span>
               </li>
@@ -479,10 +504,10 @@ watch(
               type="button"
               class="confirm-plan-button"
               :class="{ danger: item.plan.destructive }"
-              :disabled="isSending || Boolean(activePlanId)"
+              :disabled="isSending || Boolean(activePlanId) || Boolean(props.operationBusy)"
               @click="confirmPlan(item)"
             >
-              确认执行
+              {{ props.operationBusy ? "等待当前任务" : "确认执行" }}
             </button>
           </div>
           </section>

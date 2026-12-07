@@ -3608,7 +3608,24 @@ pub fn preview_apply_conflict_order(
     let paths = library_paths(app)?;
     ensure_library_directories(&paths)?;
     let game_root = resolve_game_root(app)?;
-    preview_apply_conflict_order_from(&paths.installed_path, &game_root, &group_id)
+    preview_apply_conflict_order_from(&paths.installed_path, &game_root, &group_id, None)
+}
+
+/// 按提议的新优先级预览冲突应用结果，不改写磁盘上的 `conflict-orders.json`。
+pub fn preview_apply_conflict_order_with_order(
+    app: &tauri::AppHandle,
+    group_id: String,
+    participant_order: &[String],
+) -> Result<ApplyConflictOrderPlan, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    let game_root = resolve_game_root(app)?;
+    preview_apply_conflict_order_from(
+        &paths.installed_path,
+        &game_root,
+        &group_id,
+        Some(participant_order),
+    )
 }
 
 pub fn apply_conflict_order_with_progress(
@@ -7130,18 +7147,33 @@ fn preview_apply_conflict_order_from(
     installed_root: &Path,
     game_root: &Path,
     group_id: &str,
+    proposed_order: Option<&[String]>,
 ) -> Result<ApplyConflictOrderPlan, String> {
     let report = get_mod_conflict_report_from(installed_root)?;
-    let group = find_conflict_group(&report, group_id)?;
-    let contexts = load_conflict_group_contexts(installed_root, group)?;
-    let conflict_paths = conflict_paths_for_group(&contexts, group)?;
+    let mut group = find_conflict_group(&report, group_id)?.clone();
+    if let Some(order) = proposed_order {
+        let mut reordered = Vec::with_capacity(group.participants.len());
+        for (index, mod_id) in order.iter().enumerate() {
+            let mut participant = group
+                .participants
+                .iter()
+                .find(|item| item.mod_id == *mod_id)
+                .cloned()
+                .ok_or_else(|| format!("冲突组中不存在 MOD：{mod_id}"))?;
+            participant.order = index + 1;
+            reordered.push(participant);
+        }
+        group.participants = reordered;
+    }
+    let contexts = load_conflict_group_contexts(installed_root, &group)?;
+    let conflict_paths = conflict_paths_for_group(&contexts, &group)?;
     let deployed_file_index = deployed_file_index(installed_root)?;
     let mut warnings = Vec::new();
     let mut requires_overwrite_confirmation = false;
     let mut applicable_file_count = 0;
 
     for conflict_path in &conflict_paths {
-        if winner_for_conflict_path(group, conflict_path).is_none() {
+        if winner_for_conflict_path(&group, conflict_path).is_none() {
             continue;
         }
 
@@ -7204,7 +7236,7 @@ fn apply_conflict_order_from_with_progress(
     progress: &OperationReporter,
 ) -> Result<ApplyConflictOrderResult, String> {
     progress.report("正在分析冲突文件", 0, None, None);
-    let plan = preview_apply_conflict_order_from(installed_root, game_root, group_id)?;
+    let plan = preview_apply_conflict_order_from(installed_root, game_root, group_id, None)?;
 
     if plan.requires_overwrite_confirmation && !confirm_overwrite {
         return Err("Applying this conflict requires overwrite confirmation.".to_string());

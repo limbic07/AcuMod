@@ -17,7 +17,11 @@ import {
   type BranchGroupSuggestion,
   type BranchGroupSuggestionSelection,
 } from "./domain/branchGroupSuggestions";
-import { earliestArmorMenuOrder } from "./domain/armorMenuOrder";
+import {
+  armorMenuOrderEntry,
+  earliestArmorMenuOrder,
+  type ArmorRankSection,
+} from "./domain/armorMenuOrder";
 import { armorTargetDisplayLabel } from "./domain/armorLabels";
 import { compareNaturalText } from "./domain/textSort";
 import { getAppInfo, type AppInfo } from "./api/app";
@@ -67,7 +71,6 @@ import {
   removeModsFromBranchGroup,
   replaceModLibraryOrder,
   refreshGameModStates,
-  restoreModLibraryImportOrder,
   restoreAllMods,
   scanLegacyBoxMods,
   uninstallMod,
@@ -149,6 +152,7 @@ const remapDetails = ref<ModRemapDetails | null>(null);
 const selectedRemapGroupKey = ref("");
 const selectedRemapTargetId = ref("");
 const remapTargetSearchQuery = ref("");
+const remapArmorRank = ref<ArmorRankSection>("lowHighRank");
 const manualSlingerTargetId = ref("");
 const remapSaveWarnings = ref<string[]>([]);
 const remapError = ref("");
@@ -225,9 +229,9 @@ const modStatusFilter = ref("all");
 const modConflictFilter = ref("all");
 type ModSortMode = "manual" | "installation" | "name" | "category" | "replacement";
 
-const modSort = ref<ModSortMode>("manual");
-const modSortDirection = ref<"asc" | "desc">("asc");
-const prioritizeBranchGroups = ref(true);
+const modSort = ref<ModSortMode>("installation");
+const modSortDirection = ref<"asc" | "desc">("desc");
+const prioritizeBranchGroups = ref(false);
 const reorderingModId = ref("");
 const isUpdatingModOrder = ref(false);
 const confirmationRequest = ref<ConfirmationRequest | null>(null);
@@ -749,11 +753,40 @@ const filteredRemapTargets = computed(() => {
   if (!group) {
     return [];
   }
+
+  let candidates = group.targets;
+  if (group.modelKind === "armor") {
+    const activeRank = remapArmorRank.value;
+    candidates = group.targets
+      .filter((target) => {
+        // 保留当前已选目标，避免切换位阶或搜索后原生 select 丢失已选值。
+        if (target.targetId === selectedRemapTargetId.value) {
+          return true;
+        }
+        const entry = armorMenuOrderEntry(target.modelId);
+        // 未收录在外观菜单顺序表中的特殊防具默认归入上下位末尾，确保不会无法选择。
+        return entry ? entry.sectionKey === activeRank : activeRank === "lowHighRank";
+      })
+      .sort((left, right) => {
+        const leftEntry = armorMenuOrderEntry(left.modelId);
+        const rightEntry = armorMenuOrderEntry(right.modelId);
+        const leftOrder = leftEntry?.menuOrder ?? Number.MAX_SAFE_INTEGER;
+        const rightOrder = rightEntry?.menuOrder ?? Number.MAX_SAFE_INTEGER;
+        if (leftOrder !== rightOrder) {
+          return leftOrder - rightOrder;
+        }
+        return compareNaturalText(
+          remapTargetOptionLabel(group, left.targetId),
+          remapTargetOptionLabel(group, right.targetId),
+        );
+      });
+  }
+
   const query = remapTargetSearchQuery.value.trim().toLocaleLowerCase();
   if (!query) {
-    return group.targets;
+    return candidates;
   }
-  return group.targets.filter((target) => {
+  return candidates.filter((target) => {
     // 保留当前选择，避免筛选后原生 select 丢失已选值。
     if (target.targetId === selectedRemapTargetId.value) {
       return true;
@@ -1406,25 +1439,6 @@ async function applyCurrentSortAsManualOrder() {
       prioritizeBranchGroups.value,
     ).map((mod) => mod.id);
     const result = await replaceModLibraryOrder(completeOrder);
-    applyInstalledModOrderInMemory(result.manualModIds);
-    modSort.value = "manual";
-    batchOperationSummary.value = result.message;
-    modLibraryError.value = "";
-  } catch (error) {
-    modLibraryError.value = userFacingError(error);
-  } finally {
-    isUpdatingModOrder.value = false;
-  }
-}
-
-async function restoreOriginalImportOrder() {
-  if (isUpdatingModOrder.value || !installedMods.value.length) {
-    return;
-  }
-  isUpdatingModOrder.value = true;
-  batchOperationSummary.value = "";
-  try {
-    const result = await restoreModLibraryImportOrder();
     applyInstalledModOrderInMemory(result.manualModIds);
     modSort.value = "manual";
     batchOperationSummary.value = result.message;
@@ -2438,6 +2452,13 @@ function selectRemapGroup(groupKey: string) {
   selectedRemapTargetId.value = usesManualSlingerTarget
     ? MANUAL_SLINGER_TARGET
     : savedTargetId;
+  if (group?.modelKind === "armor") {
+    const activeTarget = group.targets.find((target) => target.targetId === savedTargetId);
+    const rankEntry =
+      (activeTarget ? armorMenuOrderEntry(activeTarget.modelId) : null) ??
+      (group.sourceModelIds[0] ? armorMenuOrderEntry(group.sourceModelIds[0]) : null);
+    remapArmorRank.value = rankEntry?.sectionKey ?? "lowHighRank";
+  }
   manualSlingerTargetId.value = usesManualSlingerTarget
     ? savedTargetId.replace(/^slinger:/, "")
     : "";
@@ -3433,7 +3454,6 @@ onBeforeUnmount(() => {
           @update-sort-direction="modSortDirection = $event"
           @update-prioritize-branch-groups="prioritizeBranchGroups = $event"
           @apply-sort="applyCurrentSortAsManualOrder"
-          @restore-import-order="restoreOriginalImportOrder"
         />
         <p v-if="categoryError && !isCategoryManagerOpen" class="error">{{ categoryError }}</p>
         <p v-if="installedMods.length" class="hint">
@@ -3661,6 +3681,34 @@ onBeforeUnmount(() => {
             @click="selectRemapGroup(group.groupKey)"
           >
             {{ group.subKind }} · {{ remapGroupSourceLabel(group) }}
+          </button>
+        </div>
+
+        <div
+          v-if="selectedRemapGroup.modelKind === 'armor'"
+          class="remap-rank-switch"
+          role="tablist"
+          aria-label="选择防具位阶"
+        >
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="remapArmorRank === 'lowHighRank'"
+            :class="{ active: remapArmorRank === 'lowHighRank' }"
+            :disabled="isApplyingRemap || remapDetails.enabled"
+            @click="remapArmorRank = 'lowHighRank'"
+          >
+            上下位（初阶／进阶）
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="remapArmorRank === 'masterRank'"
+            :class="{ active: remapArmorRank === 'masterRank' }"
+            :disabled="isApplyingRemap || remapDetails.enabled"
+            @click="remapArmorRank = 'masterRank'"
+          >
+            大师位（Master）
           </button>
         </div>
 
@@ -5559,6 +5607,40 @@ button.danger:hover:not(:disabled) {
   border-color: rgba(136, 120, 242, 0.5);
   color: #dad5ff;
   background: var(--ui-accent-soft);
+}
+
+.remap-rank-switch {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-surface-raised);
+  width: fit-content;
+}
+
+.remap-rank-switch button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ui-muted);
+  background: transparent;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.remap-rank-switch button:hover:not(:disabled) {
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
+  border-color: transparent;
+}
+
+.remap-rank-switch button.active {
+  border-color: rgba(217, 119, 87, 0.38);
+  color: #87452f;
+  background: #f7e8df;
+  font-weight: 700;
 }
 
 @media (max-width: 760px) {

@@ -30,7 +30,6 @@ const emit = defineEmits<{
   updateSortDirection: [value: "asc" | "desc"];
   updatePrioritizeBranchGroups: [value: boolean];
   applySort: [];
-  restoreImportOrder: [];
 }>();
 
 const expandedSection = ref<"filter" | "sort" | null>(null);
@@ -210,15 +209,7 @@ function toggleSortDirection() {
               :disabled="props.sort === 'manual' || props.isOrderAction"
               @click="$emit('applySort')"
             >
-              应用排序
-            </button>
-            <button
-              type="button"
-              class="sort-command"
-              :disabled="props.isOrderAction"
-              @click="$emit('restoreImportOrder')"
-            >
-              恢复导入顺序
+              应用当前排序到手动排序
             </button>
           </div>
         </div>

@@ -25,6 +25,10 @@ const newIncludeRemaps = ref(false);
 const renamingPresetId = ref("");
 const renamingDraft = ref("");
 
+const activePreset = computed(
+  () => props.presets.find((preset) => preset.isActive) ?? props.presets[0] ?? null,
+);
+
 const currentEnabledKey = computed(() => [...props.currentEnabledModIds].sort().join("\0"));
 
 function isCurrentMatch(preset: ModPreset): boolean {
@@ -71,18 +75,27 @@ function handleApply(preset: ModPreset) {
 
 <template>
   <section class="preset-disclosure" :class="{ expanded: isOpen }" @keydown.esc="isOpen = false">
-    <button
-      type="button"
-      class="preset-trigger"
-      :class="{ active: isOpen }"
-      :aria-expanded="isOpen"
-      title="保存或切换 MOD 预设"
-      @click="isOpen = !isOpen"
-    >
-      <UiIcon name="layers" />
-      <span>预设</span>
-      <span v-if="presets.length" class="preset-count">{{ presets.length }}</span>
-    </button>
+    <div class="preset-trigger-group">
+      <button
+        type="button"
+        class="preset-trigger"
+        :class="{ active: isOpen }"
+        :aria-expanded="isOpen"
+        title="切换或管理 MOD 预设"
+        @click="isOpen = !isOpen"
+      >
+        <UiIcon name="layers" />
+        <span>预设</span>
+        <UiIcon name="chevron" class="preset-chevron" :class="{ expanded: isOpen }" />
+      </button>
+      <span
+        v-if="activePreset"
+        class="active-preset-label"
+        :title="`当前预设：${activePreset.name}`"
+      >
+        {{ activePreset.name }}
+      </span>
+    </div>
 
     <div v-if="isOpen" class="preset-popover" role="region" aria-label="MOD 预设管理">
       <div class="preset-popover-header">
@@ -137,7 +150,8 @@ function handleApply(preset: ModPreset) {
             <div class="preset-item-top">
               <div class="preset-meta">
                 <strong>{{ preset.name }}</strong>
-                <span v-if="isCurrentMatch(preset)" class="match-badge">当前</span>
+                <span v-if="preset.isActive" class="match-badge active">使用中</span>
+                <span v-else-if="isCurrentMatch(preset)" class="match-badge">已匹配</span>
                 <small>{{ preset.enabledModIds.length }} 个 MOD</small>
               </div>
               <div class="preset-actions">
@@ -171,8 +185,8 @@ function handleApply(preset: ModPreset) {
                 <button
                   type="button"
                   class="icon-cmd danger"
-                  :disabled="isBusy"
-                  title="删除预设"
+                  :disabled="isBusy || presets.length <= 1"
+                  :title="presets.length <= 1 ? '至少保留一个预设' : '删除预设'"
                   aria-label="删除预设"
                   @click="$emit('delete', preset)"
                 >
@@ -214,13 +228,19 @@ function handleApply(preset: ModPreset) {
   z-index: 25;
 }
 
+.preset-trigger-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .preset-trigger {
   display: inline-flex;
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
   align-items: center;
   gap: 5px;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid var(--ui-border-strong);
   border-radius: 6px;
   color: var(--ui-text-soft);
@@ -237,6 +257,14 @@ function handleApply(preset: ModPreset) {
   height: 14px;
 }
 
+.preset-chevron {
+  transition: transform 140ms ease;
+}
+
+.preset-chevron.expanded {
+  transform: rotate(180deg);
+}
+
 .preset-trigger:hover,
 .preset-trigger.active {
   border-color: #c5b5a8;
@@ -244,21 +272,26 @@ function handleApply(preset: ModPreset) {
   background: #f9f5f0;
 }
 
-.preset-count {
-  padding: 0 5px;
+.active-preset-label {
+  max-width: 180px;
+  overflow: hidden;
+  padding: 3px 9px;
+  border: 1px solid rgba(217, 119, 87, 0.34);
   border-radius: 999px;
   color: #87452f;
   background: #f7e8df;
-  font-size: 0.7rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  font-weight: 680;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .preset-popover {
   position: absolute;
   z-index: 45;
   top: calc(100% + 7px);
-  right: 0;
+  left: 0;
+  right: auto;
   display: grid;
   gap: 10px;
   width: 420px;

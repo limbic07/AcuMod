@@ -547,6 +547,7 @@ export interface ModPreset {
   conflictOrders: Record<string, string[]>;
   includeModelRemaps: boolean;
   modRemaps: Record<string, ModelRemapSelection[]>;
+  isActive?: boolean;
   createdAtUnixSeconds: number;
   updatedAtUnixSeconds: number;
 }

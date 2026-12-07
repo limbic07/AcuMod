@@ -38,9 +38,12 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 <template>
   <header class="workspace-topbar">
     <div class="page-copy">
-      <p>
-        <strong>{{ pageCopy[activeView].title }}</strong>
-      </p>
+      <div class="page-title-bar">
+        <p>
+          <strong>{{ pageCopy[activeView].title }}</strong>
+        </p>
+        <slot name="title-extra" />
+      </div>
       <span v-if="pageCopy[activeView].description" class="page-subtitle">
         {{ pageCopy[activeView].description }}
       </span>
@@ -86,6 +89,12 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 
 .page-copy {
   flex: 0 0 auto;
+}
+
+.page-title-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .page-copy p {

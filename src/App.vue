@@ -2919,7 +2919,7 @@ async function confirmApplyPreset() {
       true,
     );
     pendingPresetPlan.value = null;
-    await refreshModViews();
+    await Promise.all([refreshModViews(), loadModPresets()]);
     batchOperationSummary.value = result.message;
   } catch (error) {
     deploymentError.value = userFacingError(error);
@@ -3011,6 +3011,20 @@ onBeforeUnmount(() => {
         "
         @refresh="refreshCurrentWorkspace"
       >
+        <template v-if="activeView === 'library'" #title-extra>
+          <ModPresetPopover
+            :presets="modPresets"
+            :current-enabled-mod-ids="enabledModIds"
+            :is-busy="isPresetAction || isApplyingPreset || isOperationInProgress"
+            :error="presetError"
+            @create="handleCreatePreset"
+            @apply="openApplyPresetPreview"
+            @overwrite="handleOverwritePreset"
+            @rename="handleRenamePreset"
+            @toggle-include-remaps="handleTogglePresetIncludeRemaps"
+            @delete="handleDeletePreset"
+          />
+        </template>
         <template v-if="activeView === 'library'" #actions>
           <ModLibraryToolbar
             :is-category-action="isCategoryAction"
@@ -3032,18 +3046,6 @@ onBeforeUnmount(() => {
             @update-sort-direction="modSortDirection = $event"
             @update-prioritize-branch-groups="prioritizeBranchGroups = $event"
             @apply-sort="applyCurrentSortAsManualOrder"
-          />
-          <ModPresetPopover
-            :presets="modPresets"
-            :current-enabled-mod-ids="enabledModIds"
-            :is-busy="isPresetAction || isApplyingPreset || isOperationInProgress"
-            :error="presetError"
-            @create="handleCreatePreset"
-            @apply="openApplyPresetPreview"
-            @overwrite="handleOverwritePreset"
-            @rename="handleRenamePreset"
-            @toggle-include-remaps="handleTogglePresetIncludeRemaps"
-            @delete="handleDeletePreset"
           />
           <button
             type="button"

@@ -9300,6 +9300,9 @@ pub struct ModPreset {
     /// 已启用 MOD 的模型改绑快照，供开启“改绑跟随预设”时恢复不同预设下的改绑目标。
     #[serde(default)]
     pub mod_remaps: BTreeMap<String, Vec<ModelRemapSelection>>,
+    /// 是否为当前激活预设（由后端按 store.active_preset_id 动态标记）。
+    #[serde(default)]
+    pub is_active: bool,
     pub created_at_unix_seconds: u64,
     pub updated_at_unix_seconds: u64,
 }
@@ -9309,6 +9312,8 @@ pub struct ModPreset {
 struct ModPresetStore {
     #[serde(default = "default_mod_preset_store_schema_version")]
     schema_version: u32,
+    #[serde(default)]
+    active_preset_id: Option<String>,
     #[serde(default)]
     presets: Vec<ModPreset>,
 }
@@ -9363,6 +9368,7 @@ fn read_mod_preset_store(mods_root: &Path) -> Result<ModPresetStore, String> {
     if !store_path.exists() {
         return Ok(ModPresetStore {
             schema_version: MOD_PRESET_STORE_SCHEMA_VERSION,
+            active_preset_id: None,
             presets: Vec::new(),
         });
     }
@@ -9448,15 +9454,56 @@ fn next_preset_id(existing: &[ModPreset], now: u64) -> String {
     format!("{base}-extra")
 }
 
-/// 列出全部已保存的 MOD 预设。
+fn apply_active_preset_flags(store: &mut ModPresetStore) {
+    let active_id = store.active_preset_id.clone();
+    for preset in &mut store.presets {
+        preset.is_active = active_id.as_deref() == Some(preset.id.as_str());
+    }
+}
+
+/// 列出全部已保存的 MOD 预设；若尚无预设则自动以当前已启用状态创建「默认预设」并激活。
 pub fn list_mod_presets(app: &tauri::AppHandle) -> Result<Vec<ModPreset>, String> {
     let paths = library_paths(app)?;
     ensure_library_directories(&paths)?;
-    list_mod_presets_from(&paths.mods_path)
+    list_mod_presets_from(&paths)
 }
 
-fn list_mod_presets_from(mods_root: &Path) -> Result<Vec<ModPreset>, String> {
-    Ok(read_mod_preset_store(mods_root)?.presets)
+fn list_mod_presets_from(paths: &LibraryPaths) -> Result<Vec<ModPreset>, String> {
+    let mut store = read_mod_preset_store(&paths.mods_path)?;
+    let mut changed = false;
+
+    if store.presets.is_empty() {
+        let now = unix_seconds_now()?;
+        let (enabled_mod_ids, conflict_orders, mod_remaps) =
+            capture_current_preset_state(&paths.installed_path)?;
+        let default_preset = ModPreset {
+            id: "preset-default".to_string(),
+            name: "默认预设".to_string(),
+            enabled_mod_ids,
+            conflict_orders,
+            include_model_remaps: false,
+            mod_remaps,
+            is_active: true,
+            created_at_unix_seconds: now,
+            updated_at_unix_seconds: now,
+        };
+        store.active_preset_id = Some(default_preset.id.clone());
+        store.presets.push(default_preset);
+        changed = true;
+    } else if store
+        .active_preset_id
+        .as_deref()
+        .is_none_or(|id| !store.presets.iter().any(|preset| preset.id == id))
+    {
+        store.active_preset_id = store.presets.first().map(|preset| preset.id.clone());
+        changed = true;
+    }
+
+    apply_active_preset_flags(&mut store);
+    if changed {
+        save_mod_preset_store(&paths.mods_path, &store)?;
+    }
+    Ok(store.presets)
 }
 
 /// 从当前已启用 MOD、冲突优先级和改绑快照创建新预设。
@@ -9495,10 +9542,13 @@ fn create_mod_preset_from(
         conflict_orders,
         include_model_remaps,
         mod_remaps,
+        is_active: true,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,
     };
+    store.active_preset_id = Some(preset.id.clone());
     store.presets.insert(0, preset.clone());
+    apply_active_preset_flags(&mut store);
     save_mod_preset_store(&paths.mods_path, &store)?;
     Ok(preset)
 }
@@ -9608,11 +9658,18 @@ pub fn delete_mod_preset(app: &tauri::AppHandle, preset_id: String) -> Result<()
 
 fn delete_mod_preset_in(mods_root: &Path, preset_id: String) -> Result<(), String> {
     let mut store = read_mod_preset_store(mods_root)?;
+    if store.presets.len() <= 1 {
+        return Err("至少需要保留一个 MOD 预设。".to_string());
+    }
     let before = store.presets.len();
     store.presets.retain(|item| item.id != preset_id);
     if store.presets.len() == before {
         return Err("找不到要删除的预设。".to_string());
     }
+    if store.active_preset_id.as_deref() == Some(preset_id.as_str()) {
+        store.active_preset_id = store.presets.first().map(|preset| preset.id.clone());
+    }
+    apply_active_preset_flags(&mut store);
     save_mod_preset_store(mods_root, &store)
 }
 
@@ -9999,6 +10056,12 @@ fn apply_mod_preset_from_with_progress(
     if skipped_missing_count > 0 {
         warnings.push(format!("已自动跳过 {skipped_missing_count} 个已卸载 MOD。"));
     }
+
+    // 记录当前已激活的预设 ID
+    let mut latest_store = read_mod_preset_store(&paths.mods_path)?;
+    latest_store.active_preset_id = Some(preset.id.clone());
+    apply_active_preset_flags(&mut latest_store);
+    save_mod_preset_store(&paths.mods_path, &latest_store)?;
 
     let message = format!(
         "已切换到预设「{}」：禁用 {} 个，启用 {} 个{}，保持 {} 个不变。",
@@ -12396,7 +12459,7 @@ mod tests {
         disable_mod_from(&paths.installed_path, &game_root, &mod_a.mod_id).unwrap();
         enable_mod_from(&paths.installed_path, &game_root, &mod_c.mod_id, true).unwrap();
         let preset_b = create_mod_preset_from(&paths, "联机预设".to_string(), false).unwrap();
-        assert_eq!(list_mod_presets_from(&paths.mods_path).unwrap().len(), 2);
+        assert_eq!(list_mod_presets_from(&paths).unwrap().len(), 2);
 
         // 重命名并切回预设 A：验证差量切换只禁用 mod_c、启用 mod_a、保留 mod_b 不变
         let renamed_a = rename_mod_preset_in(
@@ -12436,7 +12499,7 @@ mod tests {
             set_mod_preset_include_remaps_in(&paths.mods_path, preset_b.id.clone(), false).unwrap();
         assert!(!toggled_b.include_model_remaps);
         delete_mod_preset_in(&paths.mods_path, preset_b.id).unwrap();
-        assert_eq!(list_mod_presets_from(&paths.mods_path).unwrap().len(), 1);
+        assert_eq!(list_mod_presets_from(&paths).unwrap().len(), 1);
 
         cleanup(root);
     }

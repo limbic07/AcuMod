@@ -3078,7 +3078,7 @@ onBeforeUnmount(() => {
         <div class="section-actions">
           <button
             type="button"
-            class="secondary-button danger-button"
+            class="danger-button"
             :disabled="isRestoringAll || !installedMods.length"
             title="停用所有已启用 MOD 并清理已部署到游戏目录的文件，恢复纯净游戏状态"
             @click="restoreAllInstalledMods"

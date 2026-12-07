@@ -1136,9 +1136,8 @@ body,
 /* MOD 库筛选/排序折叠入口：放在主题层，避免被旧组件的局部工具栏样式覆盖。 */
 #app .mod-browser-controls {
   display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
 }
 
 #app .toolbar-search-field {

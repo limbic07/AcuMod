@@ -2185,6 +2185,19 @@ async function enableInstalledMod(mod: InstalledModSummary) {
   try {
     deploymentError.value = "";
     const plan = await previewEnableMod(mod.id);
+    if (plan.requiresOverwriteConfirmation) {
+      const shouldOverwrite = await requestConfirmation({
+        title: "确认覆盖未纳管的游戏目录文件",
+        message: `启用“${mod.name}”会覆盖游戏目录中并非由 Acumod 记录的文件；覆盖后无法自动恢复原文件。`,
+        details: plan.warnings.slice(0, 12),
+        confirmLabel: "确认覆盖并启用",
+        cancelLabel: "暂不启用",
+        tone: "danger",
+      });
+      if (!shouldOverwrite) {
+        return;
+      }
+    }
     if (plan.conflicts.length) {
       const conflictFileCount = new Set(
         plan.conflicts.flatMap((conflict) => conflict.conflictFiles),
@@ -2200,7 +2213,7 @@ async function enableInstalledMod(mod: InstalledModSummary) {
         return;
       }
     }
-    await enableMod(mod.id, true);
+    await enableMod(mod.id, plan.requiresOverwriteConfirmation);
     await loadModViewsFromSnapshot({ preserveModOrder: true });
   } catch (error) {
     deploymentError.value = userFacingError(error);
@@ -2239,6 +2252,36 @@ async function updateInstalledModsInBatch(
 ) {
   if (!mods.length) {
     return;
+  }
+
+  if (action === "enable") {
+    const modsToEnable = mods.filter((mod) => !mod.enabled);
+    const overwriteWarnings: string[] = [];
+    for (const mod of modsToEnable) {
+      try {
+        const plan = await previewEnableMod(mod.id);
+        if (plan.requiresOverwriteConfirmation) {
+          overwriteWarnings.push(
+            `${mod.name}：${plan.warnings[0] ?? "会覆盖游戏目录中未由 Acumod 记录的文件"}`,
+          );
+        }
+      } catch {
+        // 个别预检失败交由后续批量执行返回逐项错误。
+      }
+    }
+    if (overwriteWarnings.length) {
+      const shouldOverwrite = await requestConfirmation({
+        title: "确认批量覆盖未纳管文件",
+        message: `有 ${overwriteWarnings.length} 个 MOD 启用时会覆盖游戏目录中并非由 Acumod 记录的文件，覆盖后无法自动恢复。`,
+        details: overwriteWarnings.slice(0, 12),
+        confirmLabel: "确认覆盖并批量启用",
+        cancelLabel: "取消",
+        tone: "danger",
+      });
+      if (!shouldOverwrite) {
+        return;
+      }
+    }
   }
 
   if (action === "uninstall") {

@@ -192,31 +192,52 @@ pub async fn install_mod_branches(
 
 /// 将现有 MOD 组织为新的分支组。
 #[tauri::command]
-pub fn create_mod_branch_group(
+pub async fn create_mod_branch_group(
     app: tauri::AppHandle,
     name: String,
     mod_ids: Vec<String>,
 ) -> Result<ModBranchGroup, String> {
-    mod_library::create_mod_branch_group(&app, name, mod_ids)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "createBranchGroup",
+        "正在创建 MOD 分支组",
+        move |_| mod_library::create_mod_branch_group(&worker_app, name, mod_ids),
+    )
+    .await
 }
 
 /// 修改分支组名称。
 #[tauri::command]
-pub fn rename_mod_branch_group(
+pub async fn rename_mod_branch_group(
     app: tauri::AppHandle,
     group_id: String,
     name: String,
 ) -> Result<ModBranchGroup, String> {
-    mod_library::rename_mod_branch_group(&app, group_id, name)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "renameBranchGroup",
+        "正在重命名 MOD 分支组",
+        move |_| mod_library::rename_mod_branch_group(&worker_app, group_id, name),
+    )
+    .await
 }
 
 /// 将所选 MOD 移出其分支组。
 #[tauri::command]
-pub fn remove_mods_from_branch_group(
+pub async fn remove_mods_from_branch_group(
     app: tauri::AppHandle,
     mod_ids: Vec<String>,
 ) -> Result<Vec<ModBranchGroup>, String> {
-    mod_library::remove_mods_from_branch_group(&app, mod_ids)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "removeFromBranchGroup",
+        "正在更新 MOD 分支组",
+        move |_| mod_library::remove_mods_from_branch_group(&worker_app, mod_ids),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -267,21 +288,35 @@ pub async fn refresh_mod_workspace_snapshot(
 }
 
 #[tauri::command]
-pub fn update_mod_metadata(
+pub async fn update_mod_metadata(
     app: tauri::AppHandle,
     mod_id: String,
     patch: ModMetadataPatch,
 ) -> Result<ModMetadataUpdateResult, String> {
-    mod_library::update_mod_metadata(&app, mod_id, patch)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "updateModMetadata",
+        "正在保存 MOD 信息",
+        move |_| mod_library::update_mod_metadata(&worker_app, mod_id, patch),
+    )
+    .await
 }
 
 /// 批量更新分支组成员分类，避免前端逐个命令刷新快照。
 #[tauri::command]
-pub fn update_mod_categories(
+pub async fn update_mod_categories(
     app: tauri::AppHandle,
     assignments: Vec<ModCategoryAssignment>,
 ) -> Result<ModCategoryBatchUpdateResult, String> {
-    mod_library::update_mod_categories(&app, assignments)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "updateModCategories",
+        "正在更新 MOD 分类",
+        move |_| mod_library::update_mod_categories(&worker_app, assignments),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -290,33 +325,55 @@ pub fn list_mod_categories(app: tauri::AppHandle) -> Result<ModCategoryList, Str
 }
 
 #[tauri::command]
-pub fn create_mod_category(
+pub async fn create_mod_category(
     app: tauri::AppHandle,
     name: String,
     parent_id: Option<String>,
 ) -> Result<ModCategory, String> {
-    mod_library::create_mod_category(&app, name, parent_id)
+    let worker_app = app.clone();
+    run_blocking_operation(app, "createModCategory", "正在创建分类", move |_| {
+        mod_library::create_mod_category(&worker_app, name, parent_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn move_mod_library_item(
+pub async fn move_mod_library_item(
     app: tauri::AppHandle,
     mod_id: String,
     target_mod_id: String,
     place_after: bool,
 ) -> Result<(), String> {
-    mod_library::move_mod_library_item(&app, mod_id, target_mod_id, place_after)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "moveModLibraryItem",
+        "正在调整 MOD 顺序",
+        move |_| {
+            mod_library::move_mod_library_item(&worker_app, mod_id, target_mod_id, place_after)
+        },
+    )
+    .await
 }
 
 /// 将普通 MOD 或整个分支组作为一个连续块调整浏览顺序。
 #[tauri::command]
-pub fn move_mod_library_items(
+pub async fn move_mod_library_items(
     app: tauri::AppHandle,
     mod_ids: Vec<String>,
     target_mod_ids: Vec<String>,
     place_after: bool,
 ) -> Result<(), String> {
-    mod_library::move_mod_library_items(&app, mod_ids, target_mod_ids, place_after)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "moveModLibraryItems",
+        "正在调整 MOD 顺序",
+        move |_| {
+            mod_library::move_mod_library_items(&worker_app, mod_ids, target_mod_ids, place_after)
+        },
+    )
+    .await
 }
 
 /// 将当前完整浏览结果保存为新的手动顺序；后台执行以避免大量 MOD 时阻塞界面。
@@ -351,20 +408,31 @@ pub async fn restore_mod_library_import_order(
 }
 
 #[tauri::command]
-pub fn rename_mod_category(
+pub async fn rename_mod_category(
     app: tauri::AppHandle,
     category_id: String,
     name: String,
 ) -> Result<ModCategory, String> {
-    mod_library::rename_mod_category(&app, category_id, name)
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "renameModCategory",
+        "正在重命名分类",
+        move |_| mod_library::rename_mod_category(&worker_app, category_id, name),
+    )
+    .await
 }
 
 #[tauri::command]
-pub fn delete_mod_category(
+pub async fn delete_mod_category(
     app: tauri::AppHandle,
     category_id: String,
 ) -> Result<ModCategoryDeleteResult, String> {
-    mod_library::delete_mod_category(&app, category_id)
+    let worker_app = app.clone();
+    run_blocking_operation(app, "deleteModCategory", "正在删除分类", move |_| {
+        mod_library::delete_mod_category(&worker_app, category_id)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -9384,22 +9384,31 @@ pub(crate) fn extract_archive_with_bundled_7zip(
         "Bundled 7-Zip unpacker is missing. Expected resources/unpackers/7zip/7z.exe and 7z.dll in the Acumod application resources.".to_string()
     })?;
     progress.report("正在解包压缩包", 0, Some(100), None);
-    let mut child = Command::new(&seven_zip)
+    let mut command = Command::new(&seven_zip);
+    command
         .arg("x")
         .arg("-y")
+        .arg("-p")
         .arg("-bsp1")
         .arg("-bb1")
         .arg(format!("-o{}", destination.display()))
         .arg(archive_path)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            format!(
-                "Could not run bundled unpacker {}: {error}",
-                seven_zip.display()
-            )
-        })?;
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Release 下以 GUI 子系统运行，隐藏 7-Zip 控制台黑窗避免解包闪烁。
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().map_err(|error| {
+        format!(
+            "Could not run bundled unpacker {}: {error}",
+            seven_zip.display()
+        )
+    })?;
 
     let mut stdout = child
         .stdout
@@ -9484,6 +9493,8 @@ fn bundled_resource_candidates(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
     if let Ok(resource_dir) = app.path().resource_dir() {
+        // Tauri 2 数组资源配置会保留 `resources/` 前缀，优先检查带前缀路径。
+        candidates.push(resource_dir.join("resources"));
         candidates.push(resource_dir);
     }
 
@@ -10171,12 +10182,15 @@ fn remove_category_from_manifests(
 }
 
 fn initialize_import_staging(paths: &LibraryPaths) -> Result<(), String> {
-    static INITIALIZATION: OnceLock<Result<(), String>> = OnceLock::new();
-
-    match INITIALIZATION.get_or_init(|| clear_import_staging(&paths.import_staging_path)) {
-        Ok(()) => Ok(()),
-        Err(error) => Err(error.clone()),
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STAGING_INITIALIZED: AtomicBool = AtomicBool::new(false);
+    if STAGING_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(());
     }
+    // 清理失败时不永久缓存错误，允许文件占用解除后重试。
+    clear_import_staging(&paths.import_staging_path)?;
+    STAGING_INITIALIZED.store(true, Ordering::Release);
+    Ok(())
 }
 
 fn clear_import_staging(import_staging_path: &Path) -> Result<(), String> {
@@ -10214,13 +10228,14 @@ fn clear_import_staging(import_staging_path: &Path) -> Result<(), String> {
                     path.display()
                 )
             })?;
-        } else {
-            fs::remove_file(&path).map_err(|error| {
-                format!(
-                    "Could not remove archive staging file {}: {error}",
+        } else if let Err(file_error) = fs::remove_file(&path) {
+            // Windows 上目录符号链接 / Junction 需用 remove_dir 移除链接本身，不能递归删除目标。
+            if !(metadata.file_type().is_symlink() && fs::remove_dir(&path).is_ok()) {
+                return Err(format!(
+                    "Could not remove archive staging file {}: {file_error}",
                     path.display()
-                )
-            })?;
+                ));
+            }
         }
     }
 

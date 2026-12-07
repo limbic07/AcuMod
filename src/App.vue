@@ -7,7 +7,6 @@ import AppTopbar from "./components/AppTopbar.vue";
 import AgentSettingsPanel from "./components/AgentSettingsPanel.vue";
 import BranchGroupSuggestionDialog from "./components/BranchGroupSuggestionDialog.vue";
 import FloatingAgentPanel from "./components/FloatingAgentPanel.vue";
-import KnowledgeSettingsPanel from "./components/KnowledgeSettingsPanel.vue";
 import ModCategoryManager from "./components/ModCategoryManager.vue";
 import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
@@ -2782,8 +2781,6 @@ onBeforeUnmount(() => {
           </section>
 
           <AgentSettingsPanel />
-
-          <KnowledgeSettingsPanel />
 
           <section class="panel secondary">
             <div class="panel-heading compact">

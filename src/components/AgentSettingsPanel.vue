@@ -6,7 +6,6 @@ import {
   saveAgentModel,
   setDeepSeekApiKey,
   testAgentConnection,
-  testAgentWebSearch,
   type AgentSettings,
   type DeepSeekModel,
 } from "../api/agent";
@@ -18,7 +17,6 @@ const resultMessage = ref("");
 const isLoading = ref(false);
 const isSavingKey = ref(false);
 const isTestingConnection = ref(false);
-const isTestingWebSearch = ref(false);
 
 function visibleError(value: unknown) {
   return value instanceof Error ? value.message : String(value);
@@ -93,20 +91,6 @@ async function testConnection() {
   }
 }
 
-async function testWebSearch() {
-  isTestingWebSearch.value = true;
-  error.value = "";
-  resultMessage.value = "";
-  try {
-    const result = await testAgentWebSearch();
-    resultMessage.value = `${result.message} ${result.elapsedMillis} 毫秒`;
-  } catch (value) {
-    error.value = visibleError(value);
-  } finally {
-    isTestingWebSearch.value = false;
-  }
-}
-
 onMounted(() => {
   void loadSettings();
 });
@@ -117,22 +101,15 @@ onMounted(() => {
     <div class="agent-settings-heading">
       <div>
         <h2>AcuAI</h2>
-        <p>使用 DeepSeek V4 查询本地 MOD、冲突和游戏术语。</p>
+        <p>使用 DeepSeek V4 管理本地 MOD、冲突、模型改绑并搜索 MOD 页面。</p>
       </div>
       <div class="agent-settings-actions">
         <button
           type="button"
-          :disabled="isLoading || isTestingConnection || isTestingWebSearch || !settings?.apiKeyConfigured"
+          :disabled="isLoading || isTestingConnection || !settings?.apiKeyConfigured"
           @click="testConnection"
         >
           {{ isTestingConnection ? "测试中" : "测试连接" }}
-        </button>
-        <button
-          type="button"
-          :disabled="isLoading || isTestingConnection || isTestingWebSearch || !settings?.apiKeyConfigured"
-          @click="testWebSearch"
-        >
-          {{ isTestingWebSearch ? "联网搜索测试中" : "测试联网搜索" }}
         </button>
       </div>
     </div>

@@ -1,6 +1,4 @@
 mod commands;
-#[cfg(feature = "live-eval")]
-pub mod live_eval;
 mod operations;
 mod services;
 mod storage;
@@ -25,19 +23,12 @@ pub fn run() {
             commands::agent::set_deepseek_api_key,
             commands::agent::start_agent_turn,
             commands::agent::test_agent_connection,
-            commands::agent::test_agent_web_search,
             commands::app::get_app_info,
             commands::game::detect_game_directory,
             commands::game::get_game_directory_status,
             commands::game::get_game_text_settings,
             commands::game::save_game_directory,
             commands::game::save_game_text_language,
-            commands::knowledge::delete_knowledge_pack,
-            commands::knowledge::get_game_entity_relations,
-            commands::knowledge::get_knowledge_status,
-            commands::knowledge::install_knowledge_bundle,
-            commands::knowledge::lookup_game_entities,
-            commands::knowledge::search_knowledge,
             commands::mod_library::apply_conflict_order,
             commands::mod_library::apply_mod_remap,
             commands::mod_library::batch_update_mods,

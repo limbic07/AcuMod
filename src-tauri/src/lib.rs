@@ -5,6 +5,16 @@ mod operations;
 mod services;
 mod storage;
 
+// Windows MSVC 下 tauri-plugin-dialog 会链接 comctl32 v6 的 TaskDialogIndirect。
+// tauri-build 仅为正式 bin 嵌入清单，cargo test --lib 生成的测试可执行文件缺少该清单时会触发
+// 0xc0000139 (STATUS_ENTRYPOINT_NOT_FOUND)。这里仅在 #[cfg(test)] 下通过 COFF .drectve
+// 节向 link.exe 传递 Common-Controls v6 依赖，不影响正式应用 bin 的清单嵌入。
+#[cfg(all(test, target_os = "windows", target_env = "msvc"))]
+#[used]
+#[link_section = ".drectve"]
+static WINDOWS_TEST_COMMON_CONTROLS_MANIFEST: [u8; 184] =
+    *b" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\" ";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()

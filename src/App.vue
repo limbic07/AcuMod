@@ -298,10 +298,6 @@ const gameStatusMessage = computed(() => {
     : "尚未设置游戏目录。";
 });
 
-function gameSourceLabel(source: string) {
-  return source === "autoDetection" ? "自动检测" : source === "savedConfig" ? "已保存配置" : "未设置";
-}
-
 function localizedGameText(value: string) {
   return localizeGameText(value, gameTextLanguage.value);
 }
@@ -2799,29 +2795,6 @@ onBeforeUnmount(() => {
       </form>
 
       <p v-if="gameError" class="error">{{ gameError }}</p>
-
-      <dl v-if="gameStatus" class="facts">
-        <div>
-          <dt>状态</dt>
-          <dd>{{ gameStatus.isValid ? "有效" : "无效" }}</dd>
-        </div>
-        <div>
-          <dt>来源</dt>
-          <dd>{{ gameSourceLabel(gameStatus.source) }}</dd>
-        </div>
-        <div>
-          <dt>执行文件</dt>
-          <dd>{{ gameStatus.executablePath ?? "未设置" }}</dd>
-        </div>
-        <div>
-          <dt>nativePC</dt>
-          <dd>{{ gameStatus.nativePcPath ?? "未设置" }}</dd>
-        </div>
-        <div>
-          <dt>配置文件</dt>
-          <dd>{{ gameStatus.configPath }}</dd>
-        </div>
-      </dl>
           </section>
 
           <section class="panel secondary">

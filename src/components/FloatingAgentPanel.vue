@@ -57,12 +57,15 @@ const shouldAutoScroll = ref(true);
 let nextMessageId = 1;
 let pendingRenderFrame: number | null = null;
 let pendingRenderMessage: ChatMessage | null = null;
+
+// 开启 linkify 自动将裸 https:// 链接转为可点击超链接，关闭模糊匹配避免误把 MOD 文件名识别为域名。
 const markdown = new MarkdownIt({
   html: false,
   breaks: true,
-  linkify: false,
+  linkify: true,
   typographer: false,
 });
+markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 
 // AI 回答不加载远程图片，避免 Markdown 内容在用户不知情时发起额外网络请求。
 markdown.renderer.rules.image = (tokens, index) =>
@@ -362,8 +365,8 @@ watch(
   </button>
 
   <aside v-else class="agent-panel" aria-label="AcuAI">
-    <header>
-      <div>
+    <header class="agent-header">
+      <div class="agent-brand">
         <p>Acumen MOD Manager</p>
         <h2>AcuAI</h2>
       </div>
@@ -386,8 +389,8 @@ watch(
     <div v-if="isLoadingSettings && !settings" class="agent-empty">正在读取 AcuAI 设置...</div>
     <div v-else-if="!settings?.apiKeyConfigured" class="agent-empty">
       <strong>尚未配置 DeepSeek 访问密钥</strong>
-      <span>配置后可查询本地 MOD、冲突和 MHW 游戏术语。</span>
-      <button type="button" @click="openSettings">前往设置</button>
+      <span>配置后可用自然语言管理本地 MOD、冲突与搜索 MOD 页面。</span>
+      <button type="button" class="primary-action" @click="openSettings">前往设置</button>
     </div>
     <template v-else>
       <div ref="messageList" class="message-list" aria-live="polite" @scroll.passive="handleMessageListScroll">
@@ -403,16 +406,17 @@ watch(
             </button>
           </div>
         </div>
+
         <template v-for="message in messages" :key="message.id">
           <div class="chat-message" :class="message.role">
-            <span>{{ message.role === "user" ? "你" : "AcuAI" }}</span>
+            <span class="chat-sender">{{ message.role === "user" ? "你" : "AcuAI" }}</span>
             <div
               v-if="message.role === 'assistant'"
               class="message-content markdown-body"
               @click="openMarkdownLink"
               v-html="renderedMarkdown(message)"
             />
-            <p v-else>{{ message.text }}</p>
+            <p v-else class="user-bubble">{{ message.text }}</p>
           </div>
 
           <details
@@ -428,9 +432,7 @@ watch(
                   @click="openMarkdownLink"
                 >{{ item.title }}</a>
                 <span v-else>{{ item.title }}</span>
-                <small>
-                  {{ knowledgeEvidenceMeta(item) }}
-                </small>
+                <small>{{ knowledgeEvidenceMeta(item) }}</small>
               </li>
             </ul>
           </details>
@@ -441,75 +443,75 @@ watch(
             class="action-plan-card"
             :class="{ destructive: item.plan.destructive }"
           >
-          <div class="plan-heading">
-            <div>
-              <strong>{{ item.plan.title }}</strong>
-              <span>{{ item.plan.targetCount }} 个目标 · {{ planExpiryLabel(item.plan) }} 前有效</span>
+            <div class="plan-heading">
+              <div>
+                <strong>{{ item.plan.title }}</strong>
+                <span>{{ item.plan.targetCount }} 个目标 · {{ planExpiryLabel(item.plan) }} 前有效</span>
+              </div>
+              <span class="plan-status">
+                {{
+                  item.status === "pending"
+                    ? "待确认"
+                    : item.status === "executing"
+                      ? "执行中"
+                      : item.status === "cancelled"
+                        ? "已取消"
+                        : item.status === "failed"
+                          ? "执行失败"
+                          : item.status === "partiallyFailed"
+                            ? "部分失败"
+                            : "已完成"
+                }}
+              </span>
             </div>
-            <span class="plan-status">
-              {{
-                item.status === "pending"
-                  ? "待确认"
-                  : item.status === "executing"
-                    ? "执行中"
-                    : item.status === "cancelled"
-                      ? "已取消"
-                      : item.status === "failed"
-                        ? "执行失败"
-                      : item.status === "partiallyFailed"
-                        ? "部分失败"
-                        : "已完成"
-              }}
-            </span>
-          </div>
-          <p>{{ item.plan.summary }}</p>
+            <p>{{ item.plan.summary }}</p>
 
-          <details open>
-            <summary>查看全部目标（{{ item.plan.targetCount }}）</summary>
-            <ol class="plan-targets">
-              <li v-for="target in item.plan.targets" :key="`${target.modId}:${target.detail}`">
-                <strong>{{ target.name }}</strong>
-                <span>{{ target.detail }}</span>
-              </li>
-            </ol>
-          </details>
+            <details open>
+              <summary>查看全部目标（{{ item.plan.targetCount }}）</summary>
+              <ol class="plan-targets">
+                <li v-for="target in item.plan.targets" :key="`${target.modId}:${target.detail}`">
+                  <strong>{{ target.name }}</strong>
+                  <span>{{ target.detail }}</span>
+                </li>
+              </ol>
+            </details>
 
-          <details v-if="item.plan.warnings.length" open class="plan-warnings">
-            <summary>注意事项（{{ item.plan.warnings.length }}）</summary>
-            <ul>
-              <li v-for="warning in item.plan.warnings" :key="warning">{{ warning }}</li>
-            </ul>
-          </details>
+            <details v-if="item.plan.warnings.length" open class="plan-warnings">
+              <summary>注意事项（{{ item.plan.warnings.length }}）</summary>
+              <ul>
+                <li v-for="warning in item.plan.warnings" :key="warning">{{ warning }}</li>
+              </ul>
+            </details>
 
-          <div v-if="item.result" class="plan-result">
-            <strong>{{ item.result.message }}</strong>
-            <span v-if="item.result.failedCount">
-              成功 {{ item.result.succeededCount }}，失败 {{ item.result.failedCount }}
-            </span>
-            <ul v-if="item.result.warnings.length">
-              <li v-for="warning in item.result.warnings" :key="warning">{{ warning }}</li>
-            </ul>
-          </div>
-          <p v-if="item.error" class="plan-error">{{ item.error }}</p>
+            <div v-if="item.result" class="plan-result">
+              <strong>{{ item.result.message }}</strong>
+              <span v-if="item.result.failedCount">
+                成功 {{ item.result.succeededCount }}，失败 {{ item.result.failedCount }}
+              </span>
+              <ul v-if="item.result.warnings.length">
+                <li v-for="warning in item.result.warnings" :key="warning">{{ warning }}</li>
+              </ul>
+            </div>
+            <p v-if="item.error" class="plan-error">{{ item.error }}</p>
 
-          <div v-if="item.status === 'pending'" class="plan-actions">
-            <button
-              type="button"
-              :disabled="isSending || Boolean(activePlanId)"
-              @click="cancelPlan(item)"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              class="confirm-plan-button"
-              :class="{ danger: item.plan.destructive }"
-              :disabled="isSending || Boolean(activePlanId) || Boolean(props.operationBusy)"
-              @click="confirmPlan(item)"
-            >
-              {{ props.operationBusy ? "等待当前任务" : "确认执行" }}
-            </button>
-          </div>
+            <div v-if="item.status === 'pending'" class="plan-actions">
+              <button
+                type="button"
+                :disabled="isSending || Boolean(activePlanId)"
+                @click="cancelPlan(item)"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="confirm-plan-button"
+                :class="{ danger: item.plan.destructive }"
+                :disabled="isSending || Boolean(activePlanId) || Boolean(props.operationBusy)"
+                @click="confirmPlan(item)"
+              >
+                {{ props.operationBusy ? "等待当前任务" : "确认执行" }}
+              </button>
+            </div>
           </section>
         </template>
       </div>
@@ -523,10 +525,10 @@ watch(
           rows="3"
           maxlength="4000"
           :disabled="isSending"
-          placeholder="询问本地 MOD，或描述想找的 MHW MOD"
+          placeholder="询问本地 MOD，或描述想找的 MHW MOD（Enter 发送，Shift+Enter 换行）"
           @keydown.enter.exact.prevent="sendMessage"
         />
-        <button type="submit" :disabled="isSending || !input.trim()">
+        <button type="submit" class="send-button" :disabled="isSending || !input.trim()">
           {{ isSending ? "回答中" : "发送" }}
         </button>
       </form>
@@ -545,69 +547,70 @@ watch(
 
 .agent-launcher {
   display: inline-flex;
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
   padding: 0;
-  border: 1px solid #1d6f55;
-  border-radius: 50%;
+  border: 1px solid var(--ui-accent);
+  border-radius: 10px;
   color: #ffffff;
-  background: #24745b;
+  background: var(--ui-accent);
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 800;
   line-height: 1;
-  text-align: center;
-  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 12px 26px rgba(23, 97, 63, 0.2);
+  box-shadow: 0 12px 28px rgba(106, 72, 54, 0.24);
 }
 
 .agent-launcher:hover {
-  background: #17613f;
+  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-hover);
 }
 
 .agent-panel {
   display: flex;
-  width: min(760px, calc(100vw - 32px));
-  height: min(780px, calc(100vh - 72px));
+  width: min(740px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 72px));
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #c9d9d2;
-  border-radius: 8px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 12px;
+  color: var(--ui-text-soft);
   background: #ffffff;
-  box-shadow: 0 18px 44px rgba(23, 33, 31, 0.18);
+  box-shadow: 0 20px 56px rgba(45, 42, 38, 0.16);
 }
 
-.agent-panel header {
+.agent-header {
   display: flex;
   flex: 0 0 auto;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid #e3ebe7;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ui-border);
+  background: #ffffff;
 }
 
-.agent-panel p,
-.agent-panel h2 {
+.agent-brand p,
+.agent-brand h2 {
   margin: 0;
 }
 
-.agent-panel header p {
-  color: #24745b;
+.agent-brand p {
+  color: #9a543c;
   font-size: 0.7rem;
-  font-weight: 750;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
-.agent-panel h2 {
-  margin-top: 2px;
-  color: #17211f;
-  font-size: 1rem;
+.agent-brand h2 {
+  margin-top: 1px;
+  color: var(--ui-text);
+  font-size: 0.94rem;
 }
 
 .header-actions {
@@ -616,438 +619,56 @@ watch(
   gap: 6px;
 }
 
-.agent-panel .close-button {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0;
-  place-items: center;
-  color: #526862;
-  font-size: 1.25rem;
-  font-weight: 400;
-  line-height: 1;
-}
-
-.agent-panel .close-button:hover {
-  color: #17211f;
-  background: #f2f6f4;
-}
-
 .agent-panel button {
   min-height: 30px;
-  padding: 0 9px;
-  border: 1px solid #cbd8d4;
-  border-radius: 5px;
-  color: #24745b;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  color: var(--ui-text-soft);
   background: #ffffff;
   font: inherit;
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.agent-panel button:hover:not(:disabled) {
+  border-color: #bfb8ac;
+  color: var(--ui-text);
+  background: var(--ui-surface-hover);
 }
 
 .agent-panel button:disabled {
   cursor: default;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
-.agent-empty,
-.welcome-message {
+.agent-panel .close-button {
   display: grid;
-  gap: 7px;
-  color: #61756f;
-  font-size: 0.84rem;
-}
-
-.agent-quick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 5px;
-}
-
-.knowledge-evidence-card {
-  display: grid;
-  gap: 8px;
-  padding: 9px 11px;
-  border: 1px solid #d5e2dc;
-  border-radius: 6px;
-  color: #40574e;
-  background: #fbfdfc;
-  font-size: 0.76rem;
-}
-
-.knowledge-evidence-card summary {
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.knowledge-evidence-card ul {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding-left: 17px;
-}
-
-.knowledge-evidence-card li {
-  display: grid;
-  gap: 2px;
-}
-
-.knowledge-evidence-card a {
-  color: #1c6a52;
-  font-weight: 700;
-}
-
-.knowledge-evidence-card small {
-  color: #6b7f77;
-}
-
-.cleanup-review-card {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid #9ebcaf;
-  border-radius: 6px;
-  color: #263d36;
-  background: #f7faf8;
-  font-size: 0.8rem;
-}
-
-.download-watch-card {
-  display: grid;
-  gap: 9px;
-  margin: 10px 12px 0;
-  padding: 11px;
-  border: 1px solid #9fc8b9;
-  border-radius: 7px;
-  background: #f1faf6;
-}
-
-.download-watch-card > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: #385f52;
-  font-size: 0.86rem;
-}
-
-.download-watch-card__heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.download-watch-card .download-watch-card__close {
-  width: 28px;
-  min-height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  border-color: transparent;
-  color: #4d6c60;
-  background: transparent;
-  font-size: 1.25rem;
+  place-items: center;
+  font-size: 1.15rem;
   font-weight: 400;
   line-height: 1;
 }
 
-.download-watch-card .download-watch-card__close:hover {
-  color: #1e3d32;
-  background: #dcefe7;
-}
-
-.download-watch-card p {
-  width: 100%;
-  margin: 0;
-}
-
-.download-watch-card button {
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid #24745b;
-  border-radius: 4px;
-  color: #ffffff;
-  background: #24745b;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.download-watch-card button:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
-
-.cleanup-review-card p {
-  margin: 0;
-}
-
-.cleanup-review-heading,
-.cleanup-review-heading > div,
-.cleanup-item-content {
-  display: grid;
-  gap: 3px;
-}
-
-.cleanup-review-heading {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-}
-
-.cleanup-review-heading span,
-.cleanup-item-content > span,
-.cleanup-item-content small {
-  color: #647a73;
-}
-
-.cleanup-safety-note {
-  padding: 7px 8px;
-  border-left: 3px solid #4d8b72;
-  background: #edf6f2;
-}
-
-.cleanup-audit-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.cleanup-audit-summary span {
-  padding: 2px 6px;
-  border: 1px solid #c8d8d1;
-  border-radius: 4px;
-  color: #526b62;
-  background: #ffffff;
-  font-size: 0.72rem;
-}
-
-.cleanup-review-groups {
-  display: grid;
-  gap: 8px;
-  max-height: 420px;
-  overflow-y: auto;
-}
-
-.cleanup-review-groups details {
-  border: 1px solid #d6e1dd;
-  border-radius: 5px;
-  background: #ffffff;
-}
-
-.cleanup-review-groups summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  cursor: pointer;
-}
-
-.cleanup-review-items {
-  display: grid;
-  border-top: 1px solid #e2e9e6;
-}
-
-.cleanup-review-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
-  align-items: start;
-  gap: 9px;
-  padding: 9px 10px;
-}
-
-.cleanup-review-item + .cleanup-review-item {
-  border-top: 1px solid #edf1ef;
-}
-
-.cleanup-review-item:hover {
-  background: #f3f7f5;
-}
-
-.cleanup-review-select {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 9px;
-  min-width: 0;
-  cursor: pointer;
-}
-
-.cleanup-review-select input {
-  margin: 3px 0 0;
-}
-
-.cleanup-folder-button {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  align-self: start;
-  color: #356d5b;
-  border-color: #bfd2ca;
-  background: #ffffff;
-  font-size: 0.92rem;
-}
-
-.cleanup-item-title {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cleanup-item-title strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.cleanup-item-title > span {
-  flex: 0 0 auto;
-  padding: 1px 5px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  font-size: 0.7rem;
-}
-
-.recommendation-remove {
-  color: #24745b;
-}
-
-.recommendation-review {
-  color: #a8661f;
-}
-
-.recommendation-keep {
-  color: #65746f;
-}
-
-.cleanup-review-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-.cleanup-review-actions > span {
-  color: #647a73;
-}
-
-.cleanup-review-actions button {
-  color: #ffffff;
-  border-color: #24745b;
-  background: #24745b;
-}
-
-.action-plan-card {
-  display: grid;
-  gap: 9px;
-  padding: 11px;
-  border: 1px solid #8fb6a7;
-  border-radius: 6px;
-  color: #263d36;
-  background: #f4faf7;
-  font-size: 0.78rem;
-}
-
-.action-plan-card.destructive {
-  border-color: #d6a397;
-  background: #fff8f6;
-}
-
-.action-plan-card p,
-.action-plan-card ul,
-.action-plan-card ol {
-  margin: 0;
-}
-
-.plan-heading,
-.plan-heading > div,
-.plan-targets li,
-.plan-result {
-  display: grid;
-  gap: 3px;
-}
-
-.plan-heading {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-}
-
-.plan-heading span,
-.plan-targets span,
-.plan-result span {
-  color: #647a73;
-}
-
-.plan-status {
-  padding: 2px 5px;
-  border: 1px solid #b8cec5;
-  border-radius: 4px;
-  white-space: nowrap;
-  background: #ffffff;
-}
-
-.action-plan-card details summary {
-  cursor: pointer;
-  color: #245e4b;
-  font-weight: 700;
-}
-
-.plan-targets,
-.plan-warnings ul,
-.plan-result ul {
-  display: grid;
-  gap: 6px;
-  max-height: 180px;
-  overflow-y: auto;
-  margin-top: 7px;
-  padding-left: 20px;
-}
-
-.plan-warnings {
-  color: #8c521d;
-}
-
-.plan-result {
-  padding: 8px;
-  border: 1px solid #c7d9d1;
-  border-radius: 4px;
-  background: #ffffff;
-}
-
-.plan-error {
-  color: #a34133;
-}
-
-.plan-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 7px;
-}
-
-.agent-panel .confirm-plan-button {
-  color: #ffffff;
-  border-color: #24745b;
-  background: #24745b;
-}
-
-.agent-panel .confirm-plan-button.danger {
-  border-color: #a94b3d;
-  background: #a94b3d;
-}
-
 .agent-empty {
+  display: grid;
+  gap: 8px;
   align-content: center;
   justify-items: start;
-  min-height: 180px;
-  padding: 20px 16px;
+  min-height: 200px;
+  padding: 24px 20px;
+  color: var(--ui-muted);
+  font-size: 0.85rem;
 }
 
 .agent-empty strong,
 .welcome-message strong {
-  color: #203b34;
+  color: var(--ui-text);
+  font-size: 0.9rem;
 }
 
 .message-list {
@@ -1056,57 +677,88 @@ watch(
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   overflow-y: auto;
-  padding: 16px;
+  padding: 18px 20px;
+  background: #f5f3ed;
 }
 
 .welcome-message {
-  padding: 4px 0 10px;
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  color: var(--ui-muted);
+  background: #ffffff;
+  font-size: 0.84rem;
+  line-height: 1.55;
 }
 
+.agent-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 对话外层保持透明，避免在“你 / AcuAI”标签周围产生残余底色框。 */
 .chat-message {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 5px;
-  max-width: 90%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
 }
 
 .chat-message.user {
   align-self: flex-end;
+  align-items: flex-end;
+  max-width: 82%;
 }
 
-.chat-message > span {
-  color: #71817c;
-  font-size: 0.7rem;
+.chat-message.assistant {
+  align-self: flex-start;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 96%;
+}
+
+.chat-sender {
+  padding: 0 4px;
+  color: var(--ui-muted);
+  font-size: 0.72rem;
   font-weight: 700;
+  line-height: 1.2;
 }
 
-.chat-message.user > span {
-  text-align: right;
-}
-
-.chat-message > p,
-.message-content {
-  min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid #dce6e2;
-  border-radius: 6px;
-  color: #263d36;
-  background: #f7faf8;
+.user-bubble {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #dfd0c0;
+  border-radius: 12px 12px 4px 12px;
+  color: var(--ui-text);
+  background: #efe7dc;
   font-size: 0.86rem;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.chat-message.user > p {
-  border-color: #bed6cc;
-  background: #eaf4ef;
-}
-
-.markdown-body {
+/* Markdown 渲染结果必须使用 normal 空白处理，否则 HTML 标签间的换行会被撑成大段空白。 */
+.message-content.markdown-body {
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
+  padding: 13px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px 12px 12px 12px;
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -1132,36 +784,51 @@ watch(
   padding-left: 1.4em;
 }
 
-.markdown-body :deep(li + li) {
+.markdown-body :deep(li) {
+  margin: 0.25em 0;
+}
+
+.markdown-body :deep(li > p) {
+  margin: 0 0 0.35em;
+}
+
+.markdown-body :deep(li > p:last-child) {
+  margin-bottom: 0;
+}
+
+.markdown-body :deep(li > ul),
+.markdown-body :deep(li > ol) {
   margin-top: 0.25em;
+  margin-bottom: 0.25em;
 }
 
 .markdown-body :deep(h1),
 .markdown-body :deep(h2),
 .markdown-body :deep(h3),
 .markdown-body :deep(h4) {
-  margin: 0.85em 0 0.4em;
-  color: #203b34;
-  font-size: 0.95rem;
-  line-height: 1.35;
+  margin: 0.9em 0 0.4em;
+  color: var(--ui-text);
+  font-size: 0.94rem;
+  line-height: 1.38;
 }
 
 .markdown-body :deep(code) {
-  padding: 0.08em 0.28em;
-  border-radius: 3px;
-  background: #e8efec;
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  color: #743f2c;
+  background: #f1eee7;
   font-family: Consolas, "Courier New", monospace;
-  font-size: 0.82em;
+  font-size: 0.83em;
 }
 
 .markdown-body :deep(pre) {
-  overflow-x: hidden;
+  overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 8px;
-  border: 1px solid #d7e2de;
-  border-radius: 4px;
-  background: #eef4f1;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: #f5f2eb;
 }
 
 .markdown-body :deep(pre code) {
@@ -1170,15 +837,21 @@ watch(
 }
 
 .markdown-body :deep(blockquote) {
-  padding-left: 9px;
-  border-left: 3px solid #91b5a7;
-  color: #587068;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--ui-accent);
+  color: var(--ui-muted);
 }
 
 .markdown-body :deep(a) {
-  color: #176a50;
+  color: #b45334;
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
+  word-break: break-all;
+}
+
+.markdown-body :deep(a:hover) {
+  color: #8c3b20;
 }
 
 .markdown-body :deep(table) {
@@ -1192,252 +865,214 @@ watch(
 
 .markdown-body :deep(th),
 .markdown-body :deep(td) {
-  padding: 5px 7px;
-  border: 1px solid #ccd9d4;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border-strong);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
+.markdown-body :deep(th) {
+  color: var(--ui-text);
+  background: #efede7;
+}
+
+.knowledge-evidence-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  font-size: 0.76rem;
+}
+
+.knowledge-evidence-card summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.knowledge-evidence-card ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.knowledge-evidence-card li {
+  display: grid;
+  gap: 2px;
+}
+
+.knowledge-evidence-card a {
+  color: #b45334;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.knowledge-evidence-card small {
+  color: var(--ui-muted);
+}
+
+.action-plan-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px 15px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 10px;
+  color: var(--ui-text-soft);
+  background: #ffffff;
+  font-size: 0.8rem;
+}
+
+.action-plan-card.destructive {
+  border-color: #d8a59b;
+  background: #fffaf8;
+}
+
+.action-plan-card p,
+.action-plan-card ul,
+.action-plan-card ol {
+  margin: 0;
+}
+
+.plan-heading,
+.plan-heading > div,
+.plan-targets li,
+.plan-result {
+  display: grid;
+  gap: 3px;
+}
+
+.plan-heading {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.plan-heading span,
+.plan-targets span,
+.plan-result span {
+  color: var(--ui-muted);
+}
+
+.plan-status {
+  padding: 2px 7px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 5px;
+  white-space: nowrap;
+  background: #fbfaf7;
+}
+
+.action-plan-card details summary {
+  cursor: pointer;
+  color: var(--ui-text);
+  font-weight: 700;
+}
+
+.plan-targets,
+.plan-warnings ul,
+.plan-result ul {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 7px;
+  padding-left: 20px;
+}
+
+.plan-warnings {
+  color: #8c521d;
+}
+
+.plan-result {
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: #fbfaf7;
+}
+
+.plan-error {
+  color: var(--ui-red);
+}
+
+.plan-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.agent-panel .confirm-plan-button,
+.agent-panel .send-button,
+.agent-panel .primary-action {
+  border-color: var(--ui-accent);
+  color: #ffffff;
+  background: var(--ui-accent);
+}
+
+.agent-panel .confirm-plan-button:hover:not(:disabled),
+.agent-panel .send-button:hover:not(:disabled),
+.agent-panel .primary-action:hover:not(:disabled) {
+  border-color: var(--ui-accent-hover);
+  color: #ffffff;
+  background: var(--ui-accent-hover);
+}
+
+.agent-panel .confirm-plan-button.danger {
+  border-color: var(--ui-red);
+  color: #ffffff;
+  background: var(--ui-red);
+}
+
 .agent-status,
 .agent-error {
   flex: 0 0 auto;
   padding: 8px 16px;
-  border-top: 1px solid #edf2ef;
-  color: #61756f;
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-muted);
+  background: #ffffff;
   font-size: 0.78rem;
 }
 
 .agent-error {
-  color: #a34133;
-  background: #fff8f6;
+  color: var(--ui-red);
+  background: var(--ui-red-soft);
 }
 
 .agent-composer {
   display: grid;
   flex: 0 0 auto;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 12px;
-  border-top: 1px solid #e3ebe7;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ui-border);
+  background: #ffffff;
 }
 
 .agent-composer textarea {
   min-width: 0;
   resize: none;
-  padding: 9px 10px;
-  border: 1px solid #bdccc7;
-  border-radius: 5px;
-  color: #17211f;
+  padding: 9px 11px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 8px;
+  color: var(--ui-text);
   background: #ffffff;
   font: inherit;
   font-size: 0.84rem;
-  line-height: 1.4;
-}
-
-.agent-composer button {
-  align-self: end;
-  min-height: 38px;
-  color: #ffffff;
-  border-color: #24745b;
-  background: #24745b;
-}
-
-.spinning-icon {
-  animation: icon-spin 0.8s linear infinite;
-}
-
-@keyframes icon-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* AcuAI 保留原滚动、下载发现与计划确认行为，仅更新视觉。 */
-.agent-launcher {
-  width: 46px;
-  height: 46px;
-  min-width: 46px;
-  min-height: 46px;
-  border-color: #665bc0;
-  border-radius: 10px;
-  color: #ffffff;
-  background: #5f54b8;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
-}
-
-.agent-launcher:hover {
-  border-color: #8174df;
-  background: #6e62c9;
-}
-
-.agent-panel {
-  border-color: var(--ui-border-strong);
-  color: var(--ui-text-soft);
-  background: var(--ui-surface);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.48);
-}
-
-.agent-panel header {
-  align-items: center;
-  padding: 10px 12px;
-  border-bottom-color: var(--ui-border);
-  background: #1b1b1e;
-}
-
-.agent-panel header p {
-  color: #bdb6f5;
-  font-size: 0.7rem;
-}
-
-.agent-panel h2 {
-  color: var(--ui-text);
-  font-size: 0.88rem;
-}
-
-.agent-panel button,
-.agent-panel .close-button,
-.download-watch-card__close {
-  border-color: var(--ui-border-strong);
-  color: var(--ui-text-soft);
-  background: var(--ui-surface);
-}
-
-.agent-panel button:hover:not(:disabled),
-.agent-panel .close-button:hover:not(:disabled),
-.download-watch-card__close:hover:not(:disabled) {
-  border-color: #55545c;
-  color: var(--ui-text);
-  background: var(--ui-surface-hover);
-}
-
-.agent-empty,
-.welcome-message {
-  color: var(--ui-muted);
-}
-
-.message-list {
-  background: #151517;
-}
-
-.chat-message,
-.welcome-message,
-.download-watch-card,
-.knowledge-evidence-card,
-.cleanup-review-card,
-.action-plan-card {
-  border-color: var(--ui-border);
-  color: var(--ui-text-soft);
-  background: #202024;
-}
-
-.chat-message.user {
-  border-color: rgba(136, 120, 242, 0.36);
-  background: var(--ui-accent-soft);
-}
-
-.message-content,
-.markdown-body,
-.cleanup-item-content,
-.plan-targets,
-.plan-warnings,
-.plan-result,
-.download-watch-card p {
-  color: var(--ui-text-soft);
-}
-
-.knowledge-evidence-card a,
-.cleanup-folder-button,
-.markdown-body :deep(a) {
-  color: #bdb6f5;
-}
-
-.knowledge-evidence-card small,
-.cleanup-safety-note,
-.cleanup-audit-summary,
-.agent-status {
-  color: var(--ui-muted);
-}
-
-.cleanup-review-item,
-.cleanup-review-groups,
-.plan-heading,
-.plan-targets,
-.plan-warnings,
-.plan-result {
-  border-color: var(--ui-border);
-  background: #19191b;
-}
-
-.markdown-body :deep(h1),
-.markdown-body :deep(h2),
-.markdown-body :deep(h3),
-.markdown-body :deep(h4) {
-  color: var(--ui-text);
-}
-
-.markdown-body :deep(code) {
-  color: #d6d1ff;
-  background: #161618;
-}
-
-.markdown-body :deep(pre) {
-  border-color: var(--ui-border-strong);
-  background: #161618;
-}
-
-.markdown-body :deep(blockquote) {
-  border-left-color: var(--ui-accent);
-  color: var(--ui-muted);
-}
-
-.markdown-body :deep(th),
-.markdown-body :deep(td) {
-  border-color: var(--ui-border-strong);
-}
-
-.markdown-body :deep(th) {
-  color: var(--ui-text-soft);
-  background: #18181a;
-}
-
-.agent-status,
-.agent-error,
-.agent-composer {
-  border-top-color: var(--ui-border);
-  background: #1b1b1e;
-}
-
-.agent-error,
-.plan-error {
-  color: #ee918c;
-  background: var(--ui-red-soft);
-}
-
-.agent-composer {
-  padding: 10px;
-}
-
-.agent-composer textarea {
-  border-color: var(--ui-border-strong);
-  color: var(--ui-text);
-  background: #171719;
+  line-height: 1.45;
 }
 
 .agent-composer textarea::placeholder {
-  color: #5f5e66;
+  color: var(--ui-dim);
 }
 
-.agent-composer button,
-.agent-panel .confirm-plan-button {
-  border-color: #665bc0;
-  color: #f5f3ff;
-  background: #5f54b8;
-}
-
-.agent-panel .confirm-plan-button.danger {
-  border-color: rgba(232, 120, 115, 0.45);
-  color: #ffc0bc;
-  background: rgba(232, 120, 115, 0.14);
+.agent-composer .send-button {
+  align-self: end;
+  min-height: 36px;
+  padding: 0 14px;
 }
 
 @media (max-width: 520px) {
@@ -1449,7 +1084,7 @@ watch(
 
   .agent-panel {
     width: calc(100vw - 32px);
-    height: min(520px, calc(100vh - 76px));
+    height: min(560px, calc(100vh - 76px));
   }
 }
 </style>

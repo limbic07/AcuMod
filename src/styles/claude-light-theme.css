@@ -979,9 +979,8 @@ body,
 
 #app .agent-panel header p,
 #app .knowledge-evidence-card a,
-#app .cleanup-folder-button,
 #app .markdown-body a {
-  color: #9a543c !important;
+  color: #b45334 !important;
 }
 
 #app .agent-panel .agent-launcher,
@@ -998,11 +997,6 @@ body,
   background: var(--ui-accent-hover) !important;
 }
 
-#app .chat-message.user {
-  border-color: #ddc6b9 !important;
-  background: #eee8df !important;
-}
-
 #app .markdown-body code,
 #app .markdown-body pre {
   color: #743f2c !important;
@@ -1011,23 +1005,6 @@ body,
 
 #app .markdown-body th {
   background: #efede7 !important;
-}
-
-#app .recommendation-remove,
-#app .cleanup-review-actions button,
-#app .download-watch-card button {
-  color: #ffffff !important;
-  border-color: var(--ui-accent) !important;
-  background: var(--ui-accent) !important;
-}
-
-#app .cleanup-safety-note,
-#app .cleanup-review-item:hover {
-  background: #f4eee7 !important;
-}
-
-#app .cleanup-safety-note {
-  border-color: var(--ui-accent) !important;
 }
 
 @media (max-width: 1380px) {
@@ -1044,14 +1021,8 @@ body,
   background: #f5f3ed;
 }
 
-#app .chat-message,
-#app .welcome-message,
-#app .download-watch-card,
 #app .knowledge-evidence-card,
-#app .cleanup-review-card,
 #app .action-plan-card,
-#app .cleanup-review-item,
-#app .cleanup-review-groups,
 #app .plan-heading,
 #app .plan-targets,
 #app .plan-warnings,
@@ -1059,11 +1030,6 @@ body,
   border-color: var(--ui-border);
   color: var(--ui-text-soft);
   background: #ffffff;
-}
-
-#app .chat-message.user {
-  border-color: #ddc6b9;
-  background: #eee8df;
 }
 
 #app .markdown-body code,

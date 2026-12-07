@@ -3968,6 +3968,10 @@ onBeforeUnmount(() => {
 .library-preview {
   gap: 0;
   margin-top: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .library-controls {

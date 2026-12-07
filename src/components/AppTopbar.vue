@@ -39,8 +39,6 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
   <header class="workspace-topbar">
     <div class="page-copy">
       <p>
-        <span>Acumod</span>
-        <i>/</i>
         <strong>{{ pageCopy[activeView].title }}</strong>
       </p>
       <span v-if="pageCopy[activeView].description" class="page-subtitle">
@@ -106,7 +104,7 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
 
 .page-copy p strong {
   color: var(--ui-text);
-  font-size: 1.08rem;
+  font-size: 1.12rem;
   font-weight: 700;
 }
 

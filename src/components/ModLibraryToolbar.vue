@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import UiIcon from "./UiIcon.vue";
 
 interface CategoryFilterOption {
@@ -33,6 +33,10 @@ const emit = defineEmits<{
 }>();
 
 const expandedSection = ref<"filter" | "sort" | null>(null);
+const isSearchOpen = ref(false);
+const searchInputRef = ref<HTMLInputElement | null>(null);
+
+const isSearchExpanded = computed(() => isSearchOpen.value || Boolean(props.searchQuery.trim()));
 
 const sortOptions = [
   { value: "manual", label: "手动" },
@@ -64,6 +68,28 @@ const sortSummary = computed(() => {
   return props.sort === "manual" ? label : `${label} · ${props.sortDirection === "asc" ? "升序" : "降序"}`;
 });
 
+function openSearch() {
+  expandedSection.value = null;
+  isSearchOpen.value = true;
+  void nextTick(() => {
+    searchInputRef.value?.focus();
+  });
+}
+
+function handleSearchBlur() {
+  if (!props.searchQuery.trim()) {
+    isSearchOpen.value = false;
+  }
+}
+
+function handleSearchEsc() {
+  if (props.searchQuery) {
+    emit("updateSearchQuery", "");
+  }
+  isSearchOpen.value = false;
+  searchInputRef.value?.blur();
+}
+
 function updateSearchQuery(event: Event) {
   emit("updateSearchQuery", (event.target as HTMLInputElement).value);
 }
@@ -91,32 +117,47 @@ function toggleSortDirection() {
 
 <template>
   <div class="mod-browser-controls" @keydown.esc="expandedSection = null">
-    <!-- 关键词检索独立于条件筛选，始终可见，避免用户为了继续搜索反复展开筛选面板。 -->
-    <label class="search-field toolbar-search-field">
-      <UiIcon name="search" />
+    <!-- 搜索图标：点击后平滑渐变为长条搜索框；失焦且无内容时收起为图标。 -->
+    <div
+      class="expandable-search"
+      :class="{ expanded: isSearchExpanded }"
+      @click="!isSearchExpanded && openSearch()"
+    >
+      <button
+        type="button"
+        class="search-trigger"
+        title="搜索 MOD（名称、备注或替换目标）"
+        aria-label="搜索 MOD"
+        @click.stop="openSearch"
+      >
+        <UiIcon name="search" />
+      </button>
       <input
+        ref="searchInputRef"
         :value="props.searchQuery"
         type="search"
+        :tabindex="isSearchExpanded ? 0 : -1"
         placeholder="搜索名称、备注或替换目标"
         @input="updateSearchQuery"
+        @blur="handleSearchBlur"
+        @keydown.esc.stop="handleSearchEsc"
       />
-    </label>
+    </div>
 
-    <div class="toolbar-disclosure-row" aria-label="MOD 检索与浏览控制">
+    <div class="toolbar-disclosure-row" aria-label="MOD 筛选与排序">
       <section class="toolbar-disclosure" :class="{ expanded: expandedSection === 'filter' }">
         <button
           type="button"
-          class="toolbar-disclosure-trigger"
-          :class="{ 'has-active': hasActiveFilter }"
+          class="toolbar-icon-trigger"
+          :class="{ 'has-active': hasActiveFilter, active: expandedSection === 'filter' }"
           :title="`筛选：${filterSummary}`"
+          :aria-label="`筛选：${filterSummary}`"
           :aria-expanded="expandedSection === 'filter'"
           aria-controls="mod-filter-panel"
           @click="toggleSection('filter')"
         >
           <UiIcon name="filter" />
-          <span class="toolbar-disclosure-title">筛选</span>
           <span v-if="hasActiveFilter" class="active-dot" aria-hidden="true"></span>
-          <UiIcon name="chevron" class="toolbar-disclosure-chevron" :class="{ expanded: expandedSection === 'filter' }" />
         </button>
 
         <div v-if="expandedSection === 'filter'" id="mod-filter-panel" class="toolbar-popover filter-popover">
@@ -162,15 +203,15 @@ function toggleSortDirection() {
       <section class="toolbar-disclosure" :class="{ expanded: expandedSection === 'sort' }">
         <button
           type="button"
-          class="toolbar-disclosure-trigger"
+          class="toolbar-icon-trigger"
+          :class="{ active: expandedSection === 'sort' }"
           :title="`排序：${sortSummary}`"
+          :aria-label="`排序：${sortSummary}`"
           :aria-expanded="expandedSection === 'sort'"
           aria-controls="mod-sort-panel"
           @click="toggleSection('sort')"
         >
           <UiIcon name="sort" />
-          <span class="toolbar-disclosure-title">排序</span>
-          <UiIcon name="chevron" class="toolbar-disclosure-chevron" :class="{ expanded: expandedSection === 'sort' }" />
         </button>
 
         <div v-if="expandedSection === 'sort'" id="mod-sort-panel" class="toolbar-popover sort-popover">
@@ -232,67 +273,121 @@ function toggleSortDirection() {
   position: relative;
   z-index: 25;
   display: flex;
-  gap: 7px;
+  gap: 6px;
   align-items: center;
+}
+
+.expandable-search {
+  display: flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  cursor: pointer;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease,
+    background 140ms ease, box-shadow 140ms ease;
+}
+
+.expandable-search:hover {
+  border-color: #c5b5a8;
+  background: #f9f5f0;
+}
+
+.expandable-search.expanded {
+  width: 232px;
+  border-color: var(--ui-accent);
+  background: #ffffff;
+  cursor: text;
+  box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.14);
+}
+
+.search-trigger {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  color: var(--ui-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.expandable-search:hover .search-trigger,
+.expandable-search.expanded .search-trigger {
+  color: var(--ui-text);
+}
+
+.expandable-search input {
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  opacity: 0;
+  color: var(--ui-text);
+  background: transparent;
+  font: inherit;
+  font-size: 0.78rem;
+  transition: opacity 160ms ease, padding 160ms ease;
+}
+
+.expandable-search.expanded input {
+  width: auto;
+  padding-right: 8px;
+  opacity: 1;
 }
 
 .toolbar-disclosure-row {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   align-items: center;
-}
-
-.toolbar-search-field {
-  width: 210px;
-  flex: 0 1 210px;
 }
 
 .toolbar-disclosure {
   position: relative;
 }
 
-.toolbar-disclosure-trigger {
-  display: inline-flex;
+.toolbar-icon-trigger {
+  position: relative;
+  display: grid;
+  width: 32px;
   height: 32px;
-  gap: 5px;
-  align-items: center;
-  padding: 0 9px;
+  min-height: 32px;
+  padding: 0;
+  place-items: center;
   border: 1px solid var(--ui-border-strong);
   border-radius: 6px;
-  color: var(--ui-text-soft);
+  color: var(--ui-muted);
   background: var(--ui-surface);
-  font: inherit;
-  white-space: nowrap;
   cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
 
-.toolbar-disclosure-trigger:hover,
-.toolbar-disclosure.expanded .toolbar-disclosure-trigger,
-.toolbar-disclosure-trigger.has-active {
+.toolbar-icon-trigger:hover,
+.toolbar-icon-trigger.active,
+.toolbar-icon-trigger.has-active {
   border-color: #c5b5a8;
+  color: var(--ui-text);
   background: #f9f5f0;
 }
 
-.toolbar-disclosure-title {
-  font-size: 0.78rem;
-  font-weight: 650;
-}
-
 .active-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--ui-accent);
-}
-
-.toolbar-disclosure-chevron {
-  width: 14px;
-  height: 14px;
-  transition: transform 140ms ease;
-}
-
-.toolbar-disclosure-chevron.expanded {
-  transform: rotate(180deg);
 }
 
 .toolbar-popover {
@@ -300,46 +395,16 @@ function toggleSortDirection() {
   z-index: 40;
   top: calc(100% + 7px);
   right: 0;
+  left: auto;
   display: grid;
   gap: 10px;
   width: 450px;
+  max-width: calc(100vw - 28px);
   padding: 11px;
   border: 1px solid var(--ui-border-strong);
   border-radius: 8px;
   background: var(--ui-surface);
   box-shadow: 0 14px 30px rgba(75, 62, 50, 0.13);
-}
-
-.search-field {
-  display: flex;
-  height: 32px;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 0 9px;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 6px;
-  color: var(--ui-muted);
-  background: #ffffff;
-}
-
-.search-field :deep(.ui-icon) {
-  width: 14px;
-  height: 14px;
-}
-
-.search-field input {
-  width: auto;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  color: var(--ui-text);
-  background: transparent;
-  font: inherit;
-  font-size: 0.78rem;
 }
 
 .filter-grid {
@@ -350,7 +415,7 @@ function toggleSortDirection() {
 
 .filter-select {
   display: grid;
-  height: 36px;
+  height: 34px;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 7px;
   align-items: center;
@@ -465,27 +530,8 @@ function toggleSortDirection() {
 }
 
 @media (max-width: 760px) {
-  .mod-browser-controls {
-    display: grid;
-  }
-
-  .toolbar-search-field {
-    width: 100%;
-  }
-
-  .toolbar-disclosure-row {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-
-  .toolbar-disclosure-trigger {
-    width: 100%;
-  }
-
-  .toolbar-popover {
-    position: static;
-    width: auto;
-    margin-top: 7px;
+  .expandable-search.expanded {
+    width: 170px;
   }
 
   .filter-grid {

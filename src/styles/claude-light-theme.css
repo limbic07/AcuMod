@@ -1135,10 +1135,32 @@ body,
   flex: 0 1 420px;
 }
 
+/* MOD 库紧贴状态横条和左侧栏，不留多余外边距或边框间隙。 */
+#app .preview-block.library-preview {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#app .library-preview .batch-toolbar {
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+}
+
+#app .library-preview .mod-table-scroll {
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+}
+
 #app .toolbar-disclosure-row {
   display: flex;
-  gap: 8px;
-  align-items: flex-start;
+  gap: 6px;
+  align-items: center;
   justify-content: flex-end;
 }
 
@@ -1146,58 +1168,16 @@ body,
   position: relative;
 }
 
-#app .toolbar-disclosure-trigger {
-  display: grid;
-  min-width: 240px;
-  height: 38px;
-  grid-template-columns: 16px auto minmax(0, 1fr) 16px;
-  gap: 8px;
-  align-items: center;
-  padding: 0 10px;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 7px;
-  color: var(--ui-text-soft);
-  background: var(--ui-surface);
-  font: inherit;
-  text-align: left;
-}
-
-#app .toolbar-disclosure-trigger:hover,
-#app .toolbar-disclosure.expanded .toolbar-disclosure-trigger {
-  border-color: #c5b5a8;
-  background: #f9f5f0;
-}
-
-#app .toolbar-disclosure-title {
-  font-size: 0.83rem;
-  font-weight: 700;
-}
-
-#app .toolbar-disclosure-summary {
-  overflow: hidden;
-  color: var(--ui-muted);
-  font-size: 0.77rem;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#app .toolbar-disclosure-chevron {
-  transition: transform 140ms ease;
-}
-
-#app .toolbar-disclosure-chevron.expanded {
-  transform: rotate(180deg);
-}
-
 #app .toolbar-popover {
   position: absolute;
-  z-index: 20;
+  z-index: 40;
   top: calc(100% + 7px);
-  left: 0;
+  right: 0;
+  left: auto;
   display: grid;
   gap: 10px;
-  width: 470px;
+  width: 450px;
+  max-width: calc(100vw - 28px);
   padding: 11px;
   border: 1px solid var(--ui-border-strong);
   border-radius: 8px;

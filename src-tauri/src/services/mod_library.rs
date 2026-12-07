@@ -2174,6 +2174,17 @@ pub fn list_installed_mods(app: &tauri::AppHandle) -> Result<InstalledModList, S
     list_installed_mods_from(&paths.installed_path)
 }
 
+/// 优先从已缓存的 `workspace-snapshot.json` 读取已安装 MOD 列表（耗时约数十毫秒）；
+/// 仅在尚无有效快照时回退到全库目录扫描，避免实机预览等高频入口重复触发长达数十秒的冷扫描。
+pub fn list_installed_mods_cached(app: &tauri::AppHandle) -> Result<InstalledModList, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    if let Some(stored) = read_stored_workspace_snapshot(&paths.workspace_snapshot_path)? {
+        return Ok(stored.snapshot.installed_mods);
+    }
+    list_installed_mods_from(&paths.installed_path)
+}
+
 pub fn get_mod_workspace_snapshot_with_progress(
     app: &tauri::AppHandle,
     progress: &OperationReporter,

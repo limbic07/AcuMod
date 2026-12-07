@@ -12,6 +12,7 @@ import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
 import ModPresetPopover from "./components/ModPresetPopover.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
+import StudioPreviewPanel from "./components/StudioPreviewPanel.vue";
 import WindowTitlebar from "./components/WindowTitlebar.vue";
 import {
   buildBranchGroupSuggestions,
@@ -3131,6 +3132,11 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="gameTextError" class="error settings-inline-error">{{ gameTextError }}</p>
           </section>
+
+          <StudioPreviewPanel
+            :active="activeView === 'settings'"
+            :game-dir-key="gameStatus?.path"
+          />
 
           <AgentSettingsPanel />
 

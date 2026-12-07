@@ -1,0 +1,16 @@
+[package]
+name = "acumod_studio"
+version = "0.1.0"
+edition = "2021"
+description = "AcuMod read-only-save in-game visual preview helper plugin for MHW 15.20 (Stracker's Loader)"
+
+[lib]
+name = "acumod_studio"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -111,6 +111,19 @@ pub fn run() {
             commands::mod_library::update_mod_metadata,
             commands::mod_library::update_mod_categories,
             commands::mod_library::update_mod_preset_from_current,
+            commands::studio_preview::get_studio_plugin_status,
+            commands::studio_preview::install_studio_plugin,
+            commands::studio_preview::ping_studio_plugin,
+            commands::studio_preview::restore_studio_armor,
+            commands::studio_preview::run_studio_pre_b2_diagnostics,
+            commands::studio_preview::send_studio_armor_command,
+            commands::studio_preview::send_studio_pl_command,
+            commands::studio_preview::studio_diag_step_capture,
+            commands::studio_preview::studio_diag_step_cleanup,
+            commands::studio_preview::studio_diag_step_hot_load,
+            commands::studio_preview::studio_diag_step_same_slot_overwrite,
+            commands::studio_preview::studio_diag_step_settle_timing,
+            commands::studio_preview::uninstall_studio_plugin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

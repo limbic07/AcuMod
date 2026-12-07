@@ -1,0 +1,646 @@
+use std::{fs, path::Path, sync::OnceLock};
+
+/// 一帧捕获到的 BGRA -> RGBA 图像缓冲。
+#[derive(Clone, Debug)]
+pub struct CapturedFrame {
+    pub width: u32,
+    pub height: u32,
+    /// 行优先 RGBA 字节（长度 = width * height * 4）。
+    pub rgba: Vec<u8>,
+    pub capture_method: String,
+    pub non_black_percent: f64,
+}
+
+/// 两帧在角色主体区域的像素差异统计。
+#[derive(Clone, Copy, Debug)]
+pub struct FrameDiffMetrics {
+    /// 显著变化像素占比（单通道最大差 > 18 的像素百分比，0.0 ~ 100.0）。
+    pub changed_pixel_percent: f64,
+}
+
+#[cfg(target_os = "windows")]
+mod win_capture {
+    use super::CapturedFrame;
+    use std::{ffi::c_void, mem, ptr};
+
+    type Hwnd = *mut c_void;
+    type Hdc = *mut c_void;
+    type Hbitmap = *mut c_void;
+    type Hgdiobj = *mut c_void;
+    type Bool = i32;
+
+    const PW_CLIENTONLY: u32 = 0x0000_0001;
+    const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+    const SRCCOPY: u32 = 0x00CC_0020;
+    const DIB_RGB_COLORS: u32 = 0;
+    const BI_RGB: u32 = 0;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfo {
+        bmi_header: BitmapInfoHeader,
+        bmi_colors: [u32; 1],
+    }
+
+    struct EnumState {
+        target_pid: u32,
+        best_hwnd: Hwnd,
+        best_area: i64,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(Hwnd, isize) -> Bool,
+            l_param: isize,
+        ) -> Bool;
+        fn GetWindowThreadProcessId(h_wnd: Hwnd, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(h_wnd: Hwnd) -> Bool;
+        fn IsIconic(h_wnd: Hwnd) -> Bool;
+        fn GetClientRect(h_wnd: Hwnd, lp_rect: *mut Rect) -> Bool;
+        fn ClientToScreen(h_wnd: Hwnd, lp_point: *mut Point) -> Bool;
+        fn GetDC(h_wnd: Hwnd) -> Hdc;
+        fn ReleaseDC(h_wnd: Hwnd, h_dc: Hdc) -> i32;
+        fn PrintWindow(h_wnd: Hwnd, hdc_blt: Hdc, n_flags: u32) -> Bool;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
+        fn DeleteDC(hdc: Hdc) -> Bool;
+        fn CreateCompatibleBitmap(hdc: Hdc, cx: i32, cy: i32) -> Hbitmap;
+        fn SelectObject(hdc: Hdc, h: Hgdiobj) -> Hgdiobj;
+        fn DeleteObject(ho: Hgdiobj) -> Bool;
+        fn BitBlt(
+            hdc: Hdc,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            hdc_src: Hdc,
+            x1: i32,
+            y1: i32,
+            rop: u32,
+        ) -> Bool;
+        fn GetDIBits(
+            hdc: Hdc,
+            hbm: Hbitmap,
+            start: u32,
+            c_lines: u32,
+            lpv_bits: *mut c_void,
+            lpbmi: *mut BitmapInfo,
+            usage: u32,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn enum_windows_proc(hwnd: Hwnd, lparam: isize) -> Bool {
+        let state = &mut *(lparam as *mut EnumState);
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != state.target_pid {
+            return 1;
+        }
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut rect = Rect::default();
+        if GetClientRect(hwnd, &mut rect) == 0 {
+            return 1;
+        }
+        let w = (rect.right - rect.left) as i64;
+        let h = (rect.bottom - rect.top) as i64;
+        if w >= 320 && h >= 240 && w * h > state.best_area {
+            state.best_area = w * h;
+            state.best_hwnd = hwnd;
+        }
+        1
+    }
+
+    fn find_main_window_by_pid(pid: u32) -> Result<Hwnd, String> {
+        let mut state = EnumState {
+            target_pid: pid,
+            best_hwnd: ptr::null_mut(),
+            best_area: 0,
+        };
+        unsafe {
+            EnumWindows(enum_windows_proc, &mut state as *mut EnumState as isize);
+        }
+        if state.best_hwnd.is_null() {
+            return Err(format!(
+                "未找到 PID {pid} 对应的可见 MHW 主窗口（请确认游戏窗口未最小化）。"
+            ));
+        }
+        unsafe {
+            if IsIconic(state.best_hwnd) != 0 {
+                return Err("MHW 窗口当前处于最小化状态，请先恢复窗口显示后再抓图。".to_string());
+            }
+        }
+        Ok(state.best_hwnd)
+    }
+
+    fn compute_non_black_percent(rgba: &[u8]) -> f64 {
+        let pixel_count = rgba.len() / 4;
+        if pixel_count == 0 {
+            return 0.0;
+        }
+        // 抽样步长（最多检查 ~65000 像素），既精准又几乎零耗时。
+        let step = (pixel_count / 65_536).max(1);
+        let mut sampled = 0usize;
+        let mut non_black = 0usize;
+        for idx in (0..pixel_count).step_by(step) {
+            let base = idx * 4;
+            sampled += 1;
+            if rgba[base] > 6 || rgba[base + 1] > 6 || rgba[base + 2] > 6 {
+                non_black += 1;
+            }
+        }
+        (non_black as f64 / sampled.max(1) as f64) * 100.0
+    }
+
+    fn read_dib_rgba(
+        mem_dc: Hdc,
+        bitmap: Hbitmap,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        let mut bmi = BitmapInfo {
+            bmi_header: BitmapInfoHeader {
+                bi_size: mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: width as i32,
+                bi_height: -(height as i32), // top-down DIB
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: BI_RGB,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            bmi_colors: [0],
+        };
+
+        let mut buf = vec![0u8; (width as usize) * (height as usize) * 4];
+        let lines = unsafe {
+            GetDIBits(
+                mem_dc,
+                bitmap,
+                0,
+                height,
+                buf.as_mut_ptr() as *mut c_void,
+                &mut bmi,
+                DIB_RGB_COLORS,
+            )
+        };
+        if lines == 0 {
+            return Err("Win32 GetDIBits 读取窗口像素失败。".to_string());
+        }
+
+        // BGRA -> RGBA，并强制 alpha = 255（DX11/GDI 抓图 alpha 通道可能为 0）。
+        for chunk in buf.chunks_exact_mut(4) {
+            chunk.swap(0, 2);
+            chunk[3] = 255;
+        }
+        Ok(buf)
+    }
+
+    /// 捕获指定 PID 对应的 MHW 游戏窗口客户区画面。
+    ///
+    /// 优先使用 `PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)`（即使窗口被 AcuMod 遮挡也能截取）；
+    /// 若某些独占全屏/驱动环境下返回纯黑帧，则自动回退到桌面 `BitBlt` 抓取客户区屏幕坐标。
+    pub fn capture_window_by_pid(pid: u32) -> Result<CapturedFrame, String> {
+        let hwnd = find_main_window_by_pid(pid)?;
+        let mut rect = Rect::default();
+        if unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+            return Err("无法读取 MHW 窗口客户区尺寸。".to_string());
+        }
+        let width = (rect.right - rect.left).max(0) as u32;
+        let height = (rect.bottom - rect.top).max(0) as u32;
+        if width < 64 || height < 64 {
+            return Err(format!("MHW 窗口客户区过小：{width}x{height}。"));
+        }
+
+        unsafe {
+            let screen_dc = GetDC(ptr::null_mut());
+            if screen_dc.is_null() {
+                return Err("无法获取屏幕 DC。".to_string());
+            }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc.is_null() {
+                ReleaseDC(ptr::null_mut(), screen_dc);
+                return Err("无法创建内存兼容 DC。".to_string());
+            }
+            let bitmap = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
+            if bitmap.is_null() {
+                DeleteDC(mem_dc);
+                ReleaseDC(ptr::null_mut(), screen_dc);
+                return Err("无法创建兼容位图。".to_string());
+            }
+            let prev_obj = SelectObject(mem_dc, bitmap);
+
+            // 1. 优先尝试 PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)
+            let pw_ok = PrintWindow(hwnd, mem_dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0;
+            let mut method = "PrintWindow(PW_RENDERFULLCONTENT)".to_string();
+            let mut rgba = if pw_ok {
+                read_dib_rgba(mem_dc, bitmap, width, height)?
+            } else {
+                vec![0u8; (width as usize) * (height as usize) * 4]
+            };
+            let mut non_black = compute_non_black_percent(&rgba);
+
+            // 2. 若 PrintWindow 失败或返回黑屏（< 0.5% 非黑像素），回退到桌面 BitBlt
+            if !pw_ok || non_black < 0.5 {
+                let mut origin = Point::default();
+                if ClientToScreen(hwnd, &mut origin) != 0 {
+                    let blt_ok = BitBlt(
+                        mem_dc,
+                        0,
+                        0,
+                        width as i32,
+                        height as i32,
+                        screen_dc,
+                        origin.x,
+                        origin.y,
+                        SRCCOPY,
+                    ) != 0;
+                    if blt_ok {
+                        if let Ok(fallback_rgba) = read_dib_rgba(mem_dc, bitmap, width, height) {
+                            let fb_non_black = compute_non_black_percent(&fallback_rgba);
+                            if fb_non_black > non_black {
+                                rgba = fallback_rgba;
+                                non_black = fb_non_black;
+                                method = "ScreenBitBltFallback".to_string();
+                            }
+                        }
+                    }
+                }
+            }
+
+            SelectObject(mem_dc, prev_obj);
+            DeleteObject(bitmap);
+            DeleteDC(mem_dc);
+            ReleaseDC(ptr::null_mut(), screen_dc);
+
+            Ok(CapturedFrame {
+                width,
+                height,
+                rgba,
+                capture_method: method,
+                non_black_percent: non_black,
+            })
+        }
+    }
+}
+
+/// 捕获指定 PID 的 MHW 游戏窗口帧。
+pub fn capture_window_by_pid(pid: u32) -> Result<CapturedFrame, String> {
+    #[cfg(target_os = "windows")]
+    {
+        win_capture::capture_window_by_pid(pid)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
+        Err("实机窗口抓图仅支持 Windows 平台。".to_string())
+    }
+}
+
+/// 比较两帧在画面主体人物区域（横向 25%..85%，纵向 8%..94%）的像素差异。
+pub fn compare_frames_center(a: &CapturedFrame, b: &CapturedFrame) -> FrameDiffMetrics {
+    if a.width == 0 || a.height == 0 || a.width != b.width || a.height != b.height {
+        return FrameDiffMetrics {
+            changed_pixel_percent: 100.0,
+        };
+    }
+
+    let x0 = (a.width * 25) / 100;
+    let x1 = ((a.width * 85) / 100).max(x0 + 1).min(a.width);
+    let y0 = (a.height * 8) / 100;
+    let y1 = ((a.height * 94) / 100).max(y0 + 1).min(a.height);
+
+    // 抽样加速，保持精确度同时避免 4K 下耗时。
+    let step = ((a.width / 480).max(1)) as usize;
+    let mut sampled = 0u64;
+    let mut changed = 0u64;
+
+    let stride = (a.width as usize) * 4;
+    for y in (y0 as usize..y1 as usize).step_by(step) {
+        let row_offset = y * stride;
+        for x in (x0 as usize..x1 as usize).step_by(step) {
+            let i = row_offset + x * 4;
+            let dr = (a.rgba[i] as i32 - b.rgba[i] as i32).unsigned_abs();
+            let dg = (a.rgba[i + 1] as i32 - b.rgba[i + 1] as i32).unsigned_abs();
+            let db = (a.rgba[i + 2] as i32 - b.rgba[i + 2] as i32).unsigned_abs();
+            let max_c = dr.max(dg).max(db);
+            if max_c > 18 {
+                changed += 1;
+            }
+            sampled += 1;
+        }
+    }
+
+    if sampled == 0 {
+        return FrameDiffMetrics {
+            changed_pixel_percent: 0.0,
+        };
+    }
+
+    let changed_pixel_percent = (changed as f64 / sampled as f64) * 100.0;
+    FrameDiffMetrics {
+        changed_pixel_percent,
+    }
+}
+
+/// 等比缩小图像并编码为标准无外部依赖 PNG（RGB 24-bit，RFC 1950 Stored Zlib 块）。
+pub fn encode_downscaled_png(frame: &CapturedFrame, max_width: u32) -> Vec<u8> {
+    let (dst_w, dst_h, rgb) = downscale_rgba_to_rgb(frame, max_width);
+    encode_rgb_png(dst_w, dst_h, &rgb)
+}
+
+/// 将 PNG 字节保存到磁盘（自动创建父目录）。
+pub fn save_png_file(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("无法创建截图缓存目录 {}：{error}", parent.display()))?;
+    }
+    fs::write(path, png_bytes)
+        .map_err(|error| format!("写入截图文件 {} 失败：{error}", path.display()))
+}
+
+/// 将 PNG 字节编码为前端 `<img>` 可直接展示的 Data URL。
+pub fn png_to_data_url(png_bytes: &[u8]) -> String {
+    format!("data:image/png;base64,{}", encode_base64(png_bytes))
+}
+
+/// 使用区域盒式平均（Area / Box Filter）等比缩小图像，消除最近邻采样带来的锯齿和模糊。
+fn downscale_rgba_to_rgb(frame: &CapturedFrame, max_width: u32) -> (u32, u32, Vec<u8>) {
+    let src_w = frame.width.max(1) as usize;
+    let src_h = frame.height.max(1) as usize;
+    let (dst_w, dst_h) = if src_w <= max_width as usize {
+        (src_w, src_h)
+    } else {
+        let w = (max_width.max(1)) as usize;
+        let h = ((src_h as u64 * w as u64) / src_w as u64).max(1) as usize;
+        (w, h)
+    };
+
+    let mut rgb = Vec::with_capacity(dst_w * dst_h * 3);
+    if dst_w == src_w && dst_h == src_h {
+        for chunk in frame.rgba.chunks_exact(4) {
+            rgb.push(chunk[0]);
+            rgb.push(chunk[1]);
+            rgb.push(chunk[2]);
+        }
+        return (dst_w as u32, dst_h as u32, rgb);
+    }
+
+    let stride = src_w * 4;
+    for dy in 0..dst_h {
+        let sy0 = (dy * src_h) / dst_h;
+        let sy1 = (((dy + 1) * src_h) / dst_h).max(sy0 + 1).min(src_h);
+        for dx in 0..dst_w {
+            let sx0 = (dx * src_w) / dst_w;
+            let sx1 = (((dx + 1) * src_w) / dst_w).max(sx0 + 1).min(src_w);
+            let mut r_sum = 0u32;
+            let mut g_sum = 0u32;
+            let mut b_sum = 0u32;
+            let mut count = 0u32;
+            for sy in sy0..sy1 {
+                let row = sy * stride;
+                for sx in sx0..sx1 {
+                    let i = row + sx * 4;
+                    r_sum += frame.rgba[i] as u32;
+                    g_sum += frame.rgba[i + 1] as u32;
+                    b_sum += frame.rgba[i + 2] as u32;
+                    count += 1;
+                }
+            }
+            let c = count.max(1);
+            rgb.push((r_sum / c) as u8);
+            rgb.push((g_sum / c) as u8);
+            rgb.push((b_sum / c) as u8);
+        }
+    }
+    (dst_w as u32, dst_h as u32, rgb)
+}
+
+fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() + (height as usize) + 128);
+    // PNG 签名
+    out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    // IHDR: color_type = 2 (Truecolor RGB), bit_depth = 8
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    ihdr[10] = 0;
+    ihdr[11] = 0;
+    ihdr[12] = 0;
+    write_png_chunk(&mut out, b"IHDR", &ihdr);
+
+    // 原始扫描线（每行前加 filter_type = 0）
+    let row_bytes = (width as usize) * 3;
+    let mut raw = Vec::with_capacity((row_bytes + 1) * (height as usize));
+    for y in 0..(height as usize) {
+        raw.push(0);
+        let start = y * row_bytes;
+        raw.extend_from_slice(&rgb[start..start + row_bytes]);
+    }
+
+    let zlib = wrap_zlib_stored(&raw);
+    write_png_chunk(&mut out, b"IDAT", &zlib);
+    write_png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let crc = crc32_png(chunk_type, data);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn wrap_zlib_stored(raw: &[u8]) -> Vec<u8> {
+    let max_block = 65_535usize;
+    let block_count = (raw.len() + max_block - 1) / max_block.max(1);
+    let mut out = Vec::with_capacity(raw.len() + block_count * 5 + 16);
+    // Zlib header: CMF=0x78 (DEFLATE, 32K window), FLG=0x01 (no preset dict, FCHECK valid)
+    out.push(0x78);
+    out.push(0x01);
+
+    let mut offset = 0usize;
+    loop {
+        let remaining = raw.len().saturating_sub(offset);
+        let chunk_len = remaining.min(max_block);
+        let is_final = offset + chunk_len >= raw.len();
+        out.push(if is_final { 0x01 } else { 0x00 });
+        let len16 = chunk_len as u16;
+        let nlen16 = !len16;
+        out.extend_from_slice(&len16.to_le_bytes());
+        out.extend_from_slice(&nlen16.to_le_bytes());
+        out.extend_from_slice(&raw[offset..offset + chunk_len]);
+        offset += chunk_len;
+        if is_final {
+            break;
+        }
+    }
+
+    let adler = adler32(raw);
+    out.extend_from_slice(&adler.to_be_bytes());
+    out
+}
+
+/// 使用 256 项预计算查找表加速 CRC32，避免 debug 构建下逐比特循环导致整屏编码耗时过长。
+fn crc32_table() -> &'static [u32; 256] {
+    static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = [0u32; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                if c & 1 != 0 {
+                    c = (c >> 1) ^ 0xEDB8_8320;
+                } else {
+                    c >>= 1;
+                }
+            }
+            *slot = c;
+        }
+        table
+    })
+}
+
+fn crc32_png(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
+    let table = crc32_table();
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in chunk_type.iter().chain(data.iter()) {
+        crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    !crc
+}
+
+/// 采用 RFC 1950 标准分块延迟取模（每 5552 字节取模一次，保证 `u32` 不溢出），比逐字节取模快一个数量级。
+fn adler32(data: &[u8]) -> u32 {
+    const MOD_ADLER: u32 = 65_521;
+    const NMAX: usize = 5_552;
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for chunk in data.chunks(NMAX) {
+        for &byte in chunk {
+            a += byte as u32;
+            b += a;
+        }
+        a %= MOD_ADLER;
+        b %= MOD_ADLER;
+    }
+    (b << 16) | a
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i + 3 <= input.len() {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push(TABLE[(n & 0x3F) as usize] as char);
+        i += 3;
+    }
+    let rem = input.len() - i;
+    if rem == 1 {
+        let n = (input[i] as u32) << 16;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push('=');
+        out.push('=');
+    } else if rem == 2 {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push('=');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_valid_png_signature_and_iend() {
+        let frame = CapturedFrame {
+            width: 4,
+            height: 2,
+            rgba: vec![200u8; 4 * 2 * 4],
+            capture_method: "test".to_string(),
+            non_black_percent: 100.0,
+        };
+        let png = encode_downscaled_png(&frame, 4);
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+    }
+
+    #[test]
+    fn encodes_base64_rfc4648() {
+        assert_eq!(encode_base64(b"Man"), "TWFu");
+        assert_eq!(encode_base64(b"Ma"), "TWE=");
+        assert_eq!(encode_base64(b"M"), "TQ==");
+    }
+
+    #[test]
+    fn compares_identical_and_different_frames() {
+        let a = CapturedFrame {
+            width: 20,
+            height: 20,
+            rgba: vec![10u8; 20 * 20 * 4],
+            capture_method: "test".to_string(),
+            non_black_percent: 100.0,
+        };
+        let b = CapturedFrame {
+            width: 20,
+            height: 20,
+            rgba: vec![210u8; 20 * 20 * 4],
+            capture_method: "test".to_string(),
+            non_black_percent: 100.0,
+        };
+        assert_eq!(compare_frames_center(&a, &a).changed_pixel_percent, 0.0);
+        assert!(compare_frames_center(&a, &b).changed_pixel_percent > 99.0);
+    }
+}

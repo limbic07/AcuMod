@@ -28,7 +28,8 @@
     "active": true,
     "targets": "all",
     "resources": [
-      "resources/unpackers/7zip/*"
+      "resources/unpackers/7zip/*",
+      "resources/plugins/*"
     ],
     "icon": [
       "icons/32x32.png",

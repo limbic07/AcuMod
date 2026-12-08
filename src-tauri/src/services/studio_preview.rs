@@ -36,6 +36,9 @@ const MIN_CAPTURE_SETTLE_DELAY_MS: u64 = 300;
 const MAX_CAPTURE_SETTLE_DELAY_MS: u64 = 5000;
 const HUNTER_VISIBLE_MIN_COVERAGE: f64 = 5.5;
 const HUNTER_SPAWN_TIMEOUT_MS: u64 = 6000;
+/// MHW 15.20 选档界面（选择保存资料）预览角色的专属 `ActionController` 动作编号。
+const SAVE_SELECT_ACTION_SET: i32 = 1;
+const SAVE_SELECT_ACTION_ID: i32 = 658;
 const MODEL_INDEX_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../references/mhwi-data/curated/model-index.json"
@@ -119,6 +122,10 @@ pub struct StudioPluginStatus {
     pub current_armor_pl_labels: Option<[String; 5]>,
     /// 切装前原始 5 槽位对应的 `pl` 模型编号。
     pub original_armor_pl_labels: Option<[String; 5]>,
+    /// 是否同时通过「内存动作 1:658」与「右侧猎人棚拍画面」双重校验（排除标题主界面/Logo/黑屏/游戏内据点）。
+    pub save_select_screen_verified: bool,
+    /// 未通过选档画面校验时的具体原因提示（便于前端实时引导用户进入右侧显示人物的选档界面）。
+    pub save_select_block_reason: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -492,17 +499,56 @@ pub fn get_studio_plugin_status(app: &tauri::AppHandle) -> Result<StudioPluginSt
             live_status: None,
             current_armor_pl_labels: None,
             original_armor_pl_labels: None,
+            save_select_screen_verified: false,
+            save_select_block_reason: None,
             warnings: vec!["尚未配置 MHW 游戏根目录，请先在上方完成游戏目录设置。".to_string()],
         });
     };
 
     let game_dir = PathBuf::from(&raw_game_dir);
     let game_dir_valid = game_dir.join("MonsterHunterWorld.exe").is_file();
-    Ok(inspect_studio_plugin_in_dir(
-        &game_dir,
-        game_dir_valid,
-        bundled_path.as_deref(),
-    ))
+    let mut status =
+        inspect_studio_plugin_in_dir(&game_dir, game_dir_valid, bundled_path.as_deref());
+    attach_save_select_screen_verification(&mut status);
+    Ok(status)
+}
+
+/// 在轮询插件状态时补充一次轻量实机画面复核：
+/// 仅当内存心跳已进入 `1:658` 且未在拍摄中时执行（正式游玩据点/任务时完全不触发抓图），
+/// 用于在前端实时区分「刚进游戏的标题主界面/Logo」与「屏幕右侧已显示人物的选档界面」。
+fn attach_save_select_screen_verification(status: &mut StudioPluginStatus) {
+    if !status.plugin_installed || !status.heartbeat_fresh {
+        status.save_select_screen_verified = false;
+        status.save_select_block_reason = None;
+        return;
+    }
+    let Some(live) = status.live_status.as_ref() else {
+        status.save_select_screen_verified = false;
+        status.save_select_block_reason = None;
+        return;
+    };
+    if let Err(reason) = validate_save_select_live_status(live) {
+        status.save_select_screen_verified = false;
+        status.save_select_block_reason = Some(reason);
+        return;
+    }
+    if STUDIO_CAPTURE_BUSY.load(Ordering::Acquire) {
+        status.save_select_screen_verified = true;
+        status.save_select_block_reason = None;
+        return;
+    }
+    match studio_capture::capture_window_by_pid(live.pid)
+        .and_then(|frame| studio_capture::validate_save_select_studio_frame(&frame))
+    {
+        Ok(()) => {
+            status.save_select_screen_verified = true;
+            status.save_select_block_reason = None;
+        }
+        Err(reason) => {
+            status.save_select_screen_verified = false;
+            status.save_select_block_reason = Some(reason);
+        }
+    }
 }
 
 /// 将内置的 `acumod_studio.dll` 一键安装或更新到 `<game_dir>/nativePC/plugins/`。
@@ -779,6 +825,62 @@ impl Drop for StudioBusyGuard {
     }
 }
 
+/// 校验插件心跳上报的角色状态是否正处于 MHW 标题「选择保存资料」选档界面（Action `1:658`）。
+/// 正式游戏内（据点、小屋、仓库/外观菜单、集会区、锻炼区、任务地图）均不会停留在 `1:658`，可彻底阻断误拍。
+fn validate_save_select_live_status(live: &StudioLiveStatus) -> Result<(), String> {
+    if live.state == "unsupported_build" {
+        return Err("实机预览插件检测到游戏版本不匹配，已安全停用。".to_string());
+    }
+    if !live.player_found {
+        return Err(
+            "尚未定位到可渲染的猎人模型，请先进入标题「选择保存资料」选档界面。".to_string(),
+        );
+    }
+    if live.current_action_set < 0 || live.current_action_id < 0 {
+        return Err(
+            "当前无法识别游戏所处界面（动作状态未就绪）。请确认已更新至最新版实机预览插件，并停留在「选择保存资料」选档界面。"
+                .to_string(),
+        );
+    }
+    if live.current_action_set != SAVE_SELECT_ACTION_SET
+        || live.current_action_id != SAVE_SELECT_ACTION_ID
+    {
+        return Err(
+            "检测到当前不在标题选档界面（可能已进入据点、仓库或任务中）。为避免拍到异常画面，请先退回标题并停留在「选择保存资料」界面后再拍摄。"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// 在拍摄过程中复检插件心跳，防止批量拍摄中途切入正式游戏或关闭游戏后继续拍出废图。
+fn verify_live_save_select_in_dir(plugins_dir: &Path) -> Result<StudioLiveStatus, String> {
+    let status_path = plugins_dir.join(STATUS_FILE_NAME);
+    let fresh = file_age_secs(&status_path).is_some_and(|age| age <= HEARTBEAT_FRESH_SECS);
+    if !fresh {
+        return Err("游戏心跳已超时或游戏已关闭，已中止拍摄并自动还原外观。".to_string());
+    }
+    let live = read_live_status(&status_path)
+        .ok_or_else(|| "无法读取游戏插件实时状态，已中止拍摄并自动还原外观。".to_string())?;
+    validate_save_select_live_status(&live)?;
+    Ok(live)
+}
+
+/// 单套拍摄时的内部错误分层：用于区分「单套 MOD 自身异常（可跳过继续）」与「离开选档界面/取消（必须立即中止整批）」。
+enum CaptureModError {
+    Cancelled(String),
+    SessionAborted(String),
+    ModFailed(String),
+}
+
+impl CaptureModError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Cancelled(msg) | Self::SessionAborted(msg) | Self::ModFailed(msg) => msg,
+        }
+    }
+}
+
 /// 实机拍摄会话：统一管理头发复位锚点、5 部位空槽位、方案 1 正面站姿锁定与 RAII 零残留回滚。
 struct StudioShootSession<'a> {
     app: &'a tauri::AppHandle,
@@ -803,6 +905,10 @@ impl<'a> StudioShootSession<'a> {
         }
 
         let (game_dir, plugins_dir, mhw_pid) = ensure_studio_ready(app)?;
+        // 轻量视觉兜底：在改动任何槽位前抓取基线帧，校验是否处于干净的选档棚拍背景（拦截二级弹窗/遮挡/纯黑帧）。
+        let baseline_frame = studio_capture::capture_window_by_pid(mhw_pid)?;
+        studio_capture::validate_save_select_studio_frame(&baseline_frame)?;
+
         let thumbs_dir = preview_thumbs_dir()?;
         let catalog = ArmorPlCatalog::global();
         let reset_anchor_pl = pick_clean_hair_reset_pl(&game_dir)?;
@@ -835,6 +941,12 @@ impl<'a> StudioShootSession<'a> {
         })
     }
 
+    fn verify_still_in_save_select(&self) -> Result<(), CaptureModError> {
+        verify_live_save_select_in_dir(&self.plugins_dir)
+            .map(|_| ())
+            .map_err(CaptureModError::SessionAborted)
+    }
+
     /// 拍摄单套防具 MOD 并原子写入高清封面（`540px`）与列表缩略图（`120px`）。
     fn capture_mod(
         &mut self,
@@ -842,11 +954,15 @@ impl<'a> StudioShootSession<'a> {
         conflicting_ids: &HashSet<String>,
         settle_delay_ms: u64,
         check_cancel: bool,
-    ) -> Result<StudioPreviewCoverEntry, String> {
-        let mod_id = validate_cover_mod_id(&summary.id)?;
+    ) -> Result<StudioPreviewCoverEntry, CaptureModError> {
+        let mod_id = validate_cover_mod_id(&summary.id).map_err(CaptureModError::ModFailed)?;
         if check_cancel && STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
-            return Err("用户已取消批量拍摄。".to_string());
+            return Err(CaptureModError::Cancelled(
+                "用户已取消批量拍摄。".to_string(),
+            ));
         }
+        // 每套开拍前复检：确保用户仍停留在标题选档界面（防止拍到一半切入正式游戏继续拍废图）。
+        self.verify_still_in_save_select()?;
 
         let catalog = ArmorPlCatalog::global();
 
@@ -887,21 +1003,23 @@ impl<'a> StudioShootSession<'a> {
             "apply_armor",
             Some(self.reset_slots),
             3000,
-        )?;
-        sleep_interruptible(320, check_cancel)?;
+        )
+        .map_err(CaptureModError::SessionAborted)?;
+        sleep_interruptible(320, check_cancel).map_err(CaptureModError::Cancelled)?;
         self.stage_guard.cleanup_staged_resources();
 
         // 3. 切入目标外观（已启用直切 / 未启用或冲突走 NTFS 联接零复制暂存）。
         let target_slots = if let Some(direct_slots) = fast_path_slots {
             direct_slots
         } else {
-            let src_mod = build_capture_source_mod(summary)?;
+            let src_mod = build_capture_source_mod(summary).map_err(CaptureModError::ModFailed)?;
             stage_diag_mod_into_empty_slot(
                 &self.game_dir,
                 &src_mod,
                 &self.test_slot_pl,
                 &mut self.stage_guard,
-            )?;
+            )
+            .map_err(CaptureModError::ModFailed)?;
             self.test_slots
         };
 
@@ -911,19 +1029,35 @@ impl<'a> StudioShootSession<'a> {
             "apply_armor",
             Some(target_slots),
             3000,
-        )?;
+        )
+        .map_err(CaptureModError::SessionAborted)?;
 
         // 4. 第一段等待：先轮询确认猎人模型真正加载现身（上半身非黑覆盖率 >= 5.5%），
         //    彻底杜绝重型 MOD 还在播绿色加载转圈时提前拍出空地板图！
-        wait_for_hunter_visible(self.mhw_pid, check_cancel)?;
+        wait_for_hunter_visible(self.mhw_pid, check_cancel).map_err(|msg| {
+            if check_cancel && STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+                CaptureModError::Cancelled(msg)
+            } else {
+                CaptureModError::SessionAborted(msg)
+            }
+        })?;
 
         // 5. 第二段等待：猎人现身后按用户设定的稳定延迟（默认 1000ms）等待 4K 贴图 MIP 与布料物理稳定。
-        sleep_interruptible(settle_delay_ms, check_cancel)?;
+        sleep_interruptible(settle_delay_ms, check_cancel).map_err(CaptureModError::Cancelled)?;
+
+        // 抓图前二次复检：防止在等待贴图稳定的瞬间用户切入游戏读档，把据点或加载画面写入封面缓存。
+        self.verify_still_in_save_select()?;
 
         // 6. 第三段守卫：采样平稳正面站姿帧（并强制过滤任何空帧）。
-        let best_frame = capture_calm_hunter_frame(self.mhw_pid, check_cancel)?;
+        let best_frame = capture_calm_hunter_frame(self.mhw_pid, check_cancel).map_err(|msg| {
+            if check_cancel && STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
+                CaptureModError::Cancelled(msg)
+            } else {
+                CaptureModError::SessionAborted(msg)
+            }
+        })?;
 
-        // 6. 自动裁切右侧猎人全身 3:4 棚拍立绘，并原子写入高清图 + 列表缩略图。
+        // 7. 自动裁切右侧猎人全身 2:3 棚拍立绘，并原子写入高清图 + 列表缩略图。
         let portrait = studio_capture::crop_hunter_portrait(&best_frame);
         let full_png = studio_capture::encode_downscaled_png(&portrait, COVER_FULL_MAX_WIDTH);
         let thumb_png = studio_capture::encode_downscaled_png(&portrait, COVER_THUMB_MAX_WIDTH);
@@ -931,8 +1065,8 @@ impl<'a> StudioShootSession<'a> {
 
         let full_path = self.thumbs_dir.join(format!("{mod_id}.png"));
         let thumb_path = self.thumbs_dir.join(format!("{mod_id}.thumb.png"));
-        write_bytes_atomically(&full_path, &full_png)?;
-        write_bytes_atomically(&thumb_path, &thumb_png)?;
+        write_bytes_atomically(&full_path, &full_png).map_err(CaptureModError::ModFailed)?;
+        write_bytes_atomically(&thumb_path, &thumb_png).map_err(CaptureModError::ModFailed)?;
 
         let captured_at_ms = file_modified_ms(&full_path);
         Ok(StudioPreviewCoverEntry {
@@ -1109,7 +1243,9 @@ pub fn capture_mod_studio_preview(
     // 单套拍摄无需依赖外部冲突列表，若担心已启用冲突仅在 `partially_overridden == false` 且无其他启用 MOD 共享文件时走直切。
     let conflicting_ids = compute_enabled_conflicting_mod_ids(&installed.mods);
     let mut session = StudioShootSession::begin(app)?;
-    session.capture_mod(&summary, &conflicting_ids, settle_ms, false)
+    session
+        .capture_mod(&summary, &conflicting_ids, settle_ms, false)
+        .map_err(CaptureModError::into_message)
 }
 
 /// 切片 B3：按队列批量为多套防具 MOD 拍摄实机封面，全程实时推送进度事件，支持随时取消并保证安全回滚。
@@ -1274,7 +1410,29 @@ pub fn capture_batch_mod_studio_previews(
                     last_error: None,
                 });
             }
-            Err(reason) => {
+            Err(CaptureModError::Cancelled(_)) => {
+                cancelled = true;
+                break;
+            }
+            Err(CaptureModError::SessionAborted(reason)) => {
+                // 检测到中途离开选档界面或游戏异常：立即中止后续队列、释放会话回滚外观并向前端抛出明确原因。
+                drop(session);
+                emit_progress(StudioBatchCaptureProgress {
+                    running: false,
+                    cancelled: true,
+                    total,
+                    completed,
+                    succeeded,
+                    skipped,
+                    failed,
+                    current_mod_id: None,
+                    current_mod_name: None,
+                    latest_cover: None,
+                    last_error: Some(reason.clone()),
+                });
+                return Err(reason);
+            }
+            Err(CaptureModError::ModFailed(reason)) => {
                 if STUDIO_BATCH_CANCEL.load(Ordering::Acquire) {
                     cancelled = true;
                     break;
@@ -1414,9 +1572,7 @@ fn ensure_studio_ready(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, u32)
     if !initial_status.heartbeat_fresh {
         return Err("游戏心跳已超时，请确认 MHW 正在运行并停留在选档界面。".to_string());
     }
-    if !live.player_found {
-        return Err("尚未定位到可渲染的猎人模型，请先进入选档界面或据点。".to_string());
-    }
+    validate_save_select_live_status(live)?;
     Ok((game_dir, plugins_dir, live.pid))
 }
 
@@ -2913,6 +3069,8 @@ fn inspect_studio_plugin_in_dir(
         live_status,
         current_armor_pl_labels,
         original_armor_pl_labels,
+        save_select_screen_verified: false,
+        save_select_block_reason: None,
         warnings,
     }
 }
@@ -3182,5 +3340,47 @@ mod tests {
         assert_eq!(picked, "pl094_0000");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_save_select_action_and_rejects_in_game_states() {
+        let base_live = StudioLiveStatus {
+            plugin_version: "0.3.1".to_string(),
+            state: "ready".to_string(),
+            pid: 1234,
+            tick_ms: 99999,
+            player_found: true,
+            player_source: "firstSlot".to_string(),
+            current_armor_ids: [1, 1, 1, 1, 1],
+            original_armor_ids: None,
+            stance_lock_supported: true,
+            stance_locked: false,
+            current_action_set: 1,
+            current_action_id: 658,
+            current_anim_id: 12348,
+            locked_anim_id: 0,
+            current_anim_frame: 12.0,
+            max_anim_frame: 180.0,
+            last_command_id: 1,
+            last_command_result: "ready".to_string(),
+            last_error: String::new(),
+        };
+        assert!(validate_save_select_live_status(&base_live).is_ok());
+
+        let mut in_hub = base_live.clone();
+        in_hub.player_source = "localOwner".to_string();
+        in_hub.current_action_id = 0;
+        let hub_err = validate_save_select_live_status(&in_hub).unwrap_err();
+        assert!(hub_err.contains("不在标题选档界面"));
+
+        let mut legacy_plugin = base_live.clone();
+        legacy_plugin.current_action_set = -1;
+        legacy_plugin.current_action_id = -1;
+        let legacy_err = validate_save_select_live_status(&legacy_plugin).unwrap_err();
+        assert!(legacy_err.contains("更新至最新版实机预览插件"));
+
+        let mut no_player = base_live;
+        no_player.player_found = false;
+        assert!(validate_save_select_live_status(&no_player).is_err());
     }
 }

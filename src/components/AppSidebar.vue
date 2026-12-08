@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiIcon from "./UiIcon.vue";
 
-export type WorkspaceView = "library" | "import" | "conflicts" | "agent" | "settings";
+export type WorkspaceView = "library" | "import" | "conflicts" | "appearance" | "agent" | "settings";
 
 defineProps<{
   activeView: WorkspaceView;
@@ -53,6 +53,13 @@ defineEmits<{
       >
         <span><UiIcon name="layers" />冲突管理</span>
         <strong v-if="conflictCount">{{ conflictCount }}</strong>
+      </button>
+      <button
+        type="button"
+        :class="{ active: activeView === 'appearance' }"
+        @click="$emit('select', 'appearance')"
+      >
+        <span><UiIcon name="gallery" />外观预览</span>
       </button>
       <button
         type="button"

@@ -24,6 +24,10 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
     title: "冲突管理",
     description: "调整已启用 MOD 的覆盖顺序。",
   },
+  appearance: {
+    title: "外观预览",
+    description: "集中浏览实机棚拍外观封面，并管理一键补拍与原生预览插件。",
+  },
   agent: {
     title: "AcuAI",
     description: "用自然语言查询、启停、调整冲突或搜索 MHW MOD 页面。",

@@ -168,10 +168,10 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 0;
   place-items: center;
-  border: 0;
+  border: 0 !important;
   border-radius: 0;
-  color: var(--ui-muted);
-  background: transparent;
+  color: var(--ui-muted) !important;
+  background: transparent !important;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -187,12 +187,12 @@ onBeforeUnmount(() => {
 }
 
 .titlebar-btn:hover {
-  color: var(--ui-text);
-  background: #e5e1d7;
+  color: var(--ui-text) !important;
+  background: #e5e1d7 !important;
 }
 
 .titlebar-btn.close:hover {
-  color: #ffffff;
-  background: #d64545;
+  color: #ffffff !important;
+  background: #d64545 !important;
 }
 </style>

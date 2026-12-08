@@ -41,6 +41,10 @@ export interface StudioPluginStatus {
   currentArmorPlLabels: [string, string, string, string, string] | null;
   /** 切装前原始 5 槽位对应的 `pl` 模型编号。 */
   originalArmorPlLabels: [string, string, string, string, string] | null;
+  /** 是否同时通过内存动作（1:658）与右侧猎人棚拍画面双重校验（排除标题主界面与正式游戏内）。 */
+  saveSelectScreenVerified: boolean;
+  /** 未通过选档画面校验时的具体拦截说明。 */
+  saveSelectBlockReason: string | null;
   warnings: string[];
 }
 

@@ -437,6 +437,131 @@ pub fn measure_hunter_upper_body_coverage(frame: &CapturedFrame) -> f64 {
     (visible as f64 / sampled as f64) * 100.0
 }
 
+/// 采样选档界面右侧棚拍外缘（右边缘 `x: 92%..99%, y: 4%..60%` 与顶部右缘 `x: 66%..99%, y: 1%..7%`）的纯黑棚拍背景占比（`0.0 ~ 100.0`）。
+///
+/// 实测 MHW 选档界面猎人外侧为纯黑棚拍底（RGB 接近 `0,0,0`，占比通常 >= 95%）；
+/// 使用 `<= 14` 阈值既容忍轻度滤镜/压缩抬黑，又能精准排除标题界面的深蓝夜空、雪山阴影或据点/仓库背景。
+pub fn measure_save_select_backdrop_darkness(frame: &CapturedFrame) -> f64 {
+    let w = frame.width;
+    let h = frame.height;
+    if w < 64 || h < 64 || frame.rgba.len() < (w as usize) * (h as usize) * 4 {
+        return 0.0;
+    }
+
+    let step = ((w / 320).max(1)) as usize;
+    let stride = (w as usize) * 4;
+    let regions = [
+        // 右侧外缘：避开猎人主体与底部木地板
+        (
+            (w * 92) / 100,
+            ((w * 99) / 100).max((w * 92) / 100 + 1).min(w),
+            (h * 4) / 100,
+            ((h * 60) / 100).max((h * 4) / 100 + 1).min(h),
+        ),
+        // 顶部右缘：避开猎人头部与左侧存档栏
+        (
+            (w * 66) / 100,
+            ((w * 99) / 100).max((w * 66) / 100 + 1).min(w),
+            (h * 1) / 100,
+            ((h * 7) / 100).max((h * 1) / 100 + 1).min(h),
+        ),
+    ];
+
+    let mut sampled = 0u64;
+    let mut dark = 0u64;
+    for (x0, x1, y0, y1) in regions {
+        for y in (y0 as usize..y1 as usize).step_by(step) {
+            let row = y * stride;
+            for x in (x0 as usize..x1 as usize).step_by(step) {
+                let i = row + x * 4;
+                sampled += 1;
+                if frame.rgba[i] <= 14 && frame.rgba[i + 1] <= 14 && frame.rgba[i + 2] <= 14 {
+                    dark += 1;
+                }
+            }
+        }
+    }
+
+    if sampled == 0 {
+        return 0.0;
+    }
+    (dark as f64 / sampled as f64) * 100.0
+}
+
+/// 采样选档界面猎人脚下打光木地板区（`x: 64%..90%, y: 84%..95%`）的非黑像素占比（`0.0 ~ 100.0`）。
+///
+/// 选档界面脚下有聚光灯照亮的木地板（实测通常 60% ~ 95%）；
+/// 刚进游戏的黑底 Logo、版权声明、「按任意键」暗场或黑屏加载画面此处几乎为纯黑（< 10%）。
+pub fn measure_save_select_floor_coverage(frame: &CapturedFrame) -> f64 {
+    let w = frame.width;
+    let h = frame.height;
+    if w < 64 || h < 64 || frame.rgba.len() < (w as usize) * (h as usize) * 4 {
+        return 0.0;
+    }
+    let x0 = (w * 64) / 100;
+    let x1 = ((w * 90) / 100).max(x0 + 1).min(w);
+    let y0 = (h * 84) / 100;
+    let y1 = ((h * 95) / 100).max(y0 + 1).min(h);
+    let step = ((w / 320).max(1)) as usize;
+    let stride = (w as usize) * 4;
+
+    let mut sampled = 0u64;
+    let mut lit = 0u64;
+    for y in (y0 as usize..y1 as usize).step_by(step) {
+        let row = y * stride;
+        for x in (x0 as usize..x1 as usize).step_by(step) {
+            let i = row + x * 4;
+            sampled += 1;
+            if frame.rgba[i] > 16 || frame.rgba[i + 1] > 16 || frame.rgba[i + 2] > 16 {
+                lit += 1;
+            }
+        }
+    }
+    if sampled == 0 {
+        return 0.0;
+    }
+    (lit as f64 / sampled as f64) * 100.0
+}
+
+/// 四维视觉兜底校验：校验当前画面确实停留在「屏幕右侧显示猎人人物」的选档棚拍界面。
+///
+/// MHW 在主标题界面（点击「开始游戏」之前）就已在后台预生成了 `Action 1:658` 的预览角色，
+/// 仅靠内存动作无法区分「主标题/Logo 界面」与「已进入选档界面」；结合以下 4 项棚拍结构特征可彻底拦截误拍：
+/// 1. 非纯黑/最小化帧（`non_black >= 1.5%`）；
+/// 2. 外缘纯黑棚拍底（`dark_backdrop >= 72%`，排除标题 3D 场景与仓库/弹窗）；
+/// 3. 右侧猎人主体可见（`5.5% <= hunter_coverage <= 92%`，排除空背景与满屏场景）；
+/// 4. 猎人脚下打光木地板可见（`floor_coverage >= 22%`，排除黑底 Logo / 加载界面）。
+pub fn validate_save_select_studio_frame(frame: &CapturedFrame) -> Result<(), String> {
+    if frame.non_black_percent < 1.5 {
+        return Err(
+            "未能抓取到有效的 MHW 画面（画面接近纯黑）。请确认游戏窗口未最小化，且已设为「无边框窗口」或「窗口化」。"
+                .to_string(),
+        );
+    }
+    let dark_backdrop = measure_save_select_backdrop_darkness(frame);
+    if dark_backdrop < 72.0 {
+        return Err(format!(
+            "当前画面不是选档界面的纯黑棚拍背景（外缘纯黑仅 {:.0}%），可能仍停留在游戏标题界面或存在弹窗遮挡。请点击「开始游戏」进入「选择保存资料」界面（屏幕右侧显示猎人人物），并关闭弹窗后再试。",
+            dark_backdrop
+        ));
+    }
+    let hunter_coverage = measure_hunter_upper_body_coverage(frame);
+    if hunter_coverage < 5.5 || hunter_coverage > 92.0 {
+        return Err(
+            "未在屏幕右侧检测到猎人人物画面（可能尚未进入选档界面或模型仍在加载）。请点击「开始游戏」进入「选择保存资料」界面，待屏幕右侧清晰显示人物后再拍摄。"
+                .to_string(),
+        );
+    }
+    let floor_coverage = measure_save_select_floor_coverage(frame);
+    if floor_coverage < 22.0 {
+        return Err(
+            "未检测到选档界面右侧的人物站立场景（可能停留在启动 Logo、黑屏过渡或主标题界面）。请进入「选择保存资料」界面，确认屏幕右侧已完整显示人物后再拍摄。"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// 从 MHW 选档界面整屏截图中自动裁切右侧猎人全身 2:3 棚拍立绘区域。
 ///
 /// 做法：仅在猎人躯干核心区（`x: 68%..88%`, `y: 12%..88%`）按亮度加权估算人物中心 `center_x`
@@ -818,5 +943,98 @@ mod tests {
             non_black_percent: 0.0,
         };
         assert!(measure_hunter_upper_body_coverage(&empty_frame) < 0.1);
+    }
+
+    #[test]
+    fn validates_save_select_backdrop_and_rejects_scene_or_black_frames() {
+        let w = 640u32;
+        let h = 360u32;
+
+        // 1. 合法选档界面：左侧存档菜单亮、右侧猎人亮、脚下木地板亮、右缘与顶缘保持纯黑棚拍背景
+        let mut studio_rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        for y in 40..310 {
+            for x in 20..220 {
+                let idx = (y * (w as usize) + x) * 4;
+                studio_rgba[idx..idx + 4].copy_from_slice(&[90, 85, 80, 255]);
+            }
+            for x in 460..540 {
+                let idx = (y * (w as usize) + x) * 4;
+                studio_rgba[idx..idx + 4].copy_from_slice(&[200, 180, 170, 255]);
+            }
+        }
+        // 脚下聚光灯木地板（y: 84%..95%, x: 64%..90%）
+        for y in 302..342 {
+            for x in 410..576 {
+                let idx = (y * (w as usize) + x) * 4;
+                studio_rgba[idx..idx + 4].copy_from_slice(&[110, 82, 52, 255]);
+            }
+        }
+        let studio_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: studio_rgba,
+            capture_method: "test".to_string(),
+            non_black_percent: 38.0,
+        };
+        assert!(measure_save_select_backdrop_darkness(&studio_frame) > 95.0);
+        assert!(measure_save_select_floor_coverage(&studio_frame) > 90.0);
+        assert!(validate_save_select_studio_frame(&studio_frame).is_ok());
+
+        // 2. 深蓝夜空标题界面（RGB 16,22,28）：旧阈值 28 会误过，新纯黑阈值 14 应明确拦截
+        let mut night_title_rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        for chunk in night_title_rgba.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&[16, 22, 28, 255]);
+        }
+        let night_title_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: night_title_rgba,
+            capture_method: "test".to_string(),
+            non_black_percent: 100.0,
+        };
+        assert!(measure_save_select_backdrop_darkness(&night_title_frame) < 5.0);
+        assert!(validate_save_select_studio_frame(&night_title_frame).is_err());
+
+        // 3. 黑底启动 Logo / 警告界面（外缘纯黑但右侧无人物/脚下无木地板）应拦截
+        let mut logo_rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+        for y in 140..200 {
+            for x in 200..440 {
+                let idx = (y * (w as usize) + x) * 4;
+                logo_rgba[idx..idx + 4].copy_from_slice(&[210, 210, 210, 255]);
+            }
+        }
+        let logo_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: logo_rgba,
+            capture_method: "test".to_string(),
+            non_black_percent: 12.0,
+        };
+        assert!(validate_save_select_studio_frame(&logo_frame).is_err());
+
+        // 4. 据点/仓库/弹窗遮挡画面：右上角菜单与背景墙偏亮
+        let mut box_rgba = vec![72u8; (w as usize) * (h as usize) * 4];
+        for chunk in box_rgba.chunks_exact_mut(4) {
+            chunk[3] = 255;
+        }
+        let box_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: box_rgba,
+            capture_method: "test".to_string(),
+            non_black_percent: 100.0,
+        };
+        assert!(measure_save_select_backdrop_darkness(&box_frame) < 5.0);
+        assert!(validate_save_select_studio_frame(&box_frame).is_err());
+
+        // 5. 纯黑/最小化帧应拦截
+        let black_frame = CapturedFrame {
+            width: w,
+            height: h,
+            rgba: vec![0u8; (w as usize) * (h as usize) * 4],
+            capture_method: "test".to_string(),
+            non_black_percent: 0.0,
+        };
+        assert!(validate_save_select_studio_frame(&black_frame).is_err());
     }
 }

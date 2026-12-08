@@ -10,10 +10,11 @@ import FloatingAgentPanel from "./components/FloatingAgentPanel.vue";
 import ModCategoryManager from "./components/ModCategoryManager.vue";
 import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
+import AppearanceGalleryView from "./components/AppearanceGalleryView.vue";
+import ModCardDetailModal from "./components/ModCardDetailModal.vue";
 import ModPresetPopover from "./components/ModPresetPopover.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
 import StudioCoverLightbox from "./components/StudioCoverLightbox.vue";
-import StudioPreviewPanel from "./components/StudioPreviewPanel.vue";
 import WindowTitlebar from "./components/WindowTitlebar.vue";
 import {
   cancelStudioBatchCapture,
@@ -2957,7 +2958,35 @@ function loadStoredStudioSettleDelayMs(): number {
 const studioCovers = ref<Record<string, StudioPreviewCoverEntry>>({});
 const capturingStudioModId = ref("");
 const studioBatchProgress = ref<StudioBatchCaptureProgress | null>(null);
-const lightboxStudioMod = ref<InstalledModSummary | null>(null);
+const lightboxStudioModId = ref("");
+const lightboxStudioMod = computed(
+  () => installedMods.value.find((m) => m.id === lightboxStudioModId.value) ?? null,
+);
+const detailCardTarget = ref<{ modId: string; branchGroupId: string | null } | null>(null);
+const detailCardBranchGroup = computed(() => {
+  const target = detailCardTarget.value;
+  if (!target?.branchGroupId) return null;
+  return modBranchGroups.value.find((g) => g.id === target.branchGroupId) ?? null;
+});
+const detailCardBranchMods = computed(() => {
+  const group = detailCardBranchGroup.value;
+  if (!group) return [];
+  const byId = new Map(installedMods.value.map((m) => [m.id, m]));
+  return group.modIds
+    .map((id) => byId.get(id))
+    .filter((m): m is InstalledModSummary => Boolean(m));
+});
+const detailCardMod = computed(() => {
+  const target = detailCardTarget.value;
+  if (!target) return null;
+  if (detailCardBranchMods.value.length) {
+    return (
+      detailCardBranchMods.value.find((m) => m.id === target.modId) ??
+      detailCardBranchMods.value[0]
+    );
+  }
+  return installedMods.value.find((m) => m.id === target.modId) ?? null;
+});
 const studioSettleDelayMs = ref<number>(loadStoredStudioSettleDelayMs());
 let stopStudioBatchProgressListener: (() => void) | null = null;
 
@@ -2970,22 +2999,6 @@ function updateStudioSettleDelayMs(ms: number) {
     // 忽略持久化异常
   }
 }
-
-const totalArmorStudioModCount = computed(
-  () =>
-    installedMods.value.filter(
-      (mod) =>
-        mod.originalModelReplacements.some(
-          (rep) => rep.modelKind === "armor" && rep.modelId.toLowerCase().startsWith("pl"),
-        ) &&
-        mod.files.some((f) => {
-          const p = f.deployRelativePath.replace(/\\/g, "/").toLowerCase();
-          return (p.includes("pl/f_equip/pl") || p.includes("pl/m_equip/pl")) && p.endsWith(".mod3");
-        }),
-    ).length,
-);
-
-const studioCoverCount = computed(() => Object.keys(studioCovers.value).length);
 
 async function loadStudioPreviewCovers() {
   try {
@@ -3067,7 +3080,6 @@ async function startBatchCaptureAllUncapturedArmor() {
     batchOperationSummary.value = "所有防具 MOD 均已拍摄实机封面。";
     return;
   }
-  activeView.value = "library";
   await captureBatchStudioCovers(uncaptured, true);
 }
 
@@ -3080,7 +3092,18 @@ async function cancelBatchStudioCapture() {
 }
 
 function openStudioCoverLightbox(mod: InstalledModSummary) {
-  lightboxStudioMod.value = mod;
+  lightboxStudioModId.value = mod.id;
+}
+
+function openModCardDetailModal(payload: {
+  mod: InstalledModSummary;
+  branchGroup: ModBranchGroup | null;
+  branchMods: InstalledModSummary[];
+}) {
+  detailCardTarget.value = {
+    modId: payload.mod.id,
+    branchGroupId: payload.branchGroup?.id ?? null,
+  };
 }
 
 async function deleteSingleStudioCover(modId: string) {
@@ -3089,8 +3112,8 @@ async function deleteSingleStudioCover(modId: string) {
     const next = { ...studioCovers.value };
     delete next[modId];
     studioCovers.value = next;
-    if (lightboxStudioMod.value?.id === modId) {
-      lightboxStudioMod.value = null;
+    if (lightboxStudioModId.value === modId) {
+      lightboxStudioModId.value = "";
     }
   } catch (error) {
     modLibraryError.value = userFacingError(error);
@@ -3258,7 +3281,11 @@ onBeforeUnmount(() => {
 
       <div
         class="workspace-content"
-        :class="{ 'library-content': activeView === 'library', 'agent-content': activeView === 'agent' }"
+        :class="{
+          'library-content': activeView === 'library',
+          'agent-content': activeView === 'agent',
+          'appearance-content': activeView === 'appearance',
+        }"
       >
         <div v-show="activeView === 'settings'" class="workspace-page">
           <section class="panel">
@@ -3321,17 +3348,6 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="gameTextError" class="error settings-inline-error">{{ gameTextError }}</p>
           </section>
-
-          <StudioPreviewPanel
-            :active="activeView === 'settings'"
-            :game-dir-key="gameStatus?.path"
-            :cover-count="studioCoverCount"
-            :total-armor-count="totalArmorStudioModCount"
-            :batch-running="Boolean(studioBatchProgress?.running)"
-            :settle-delay-ms="studioSettleDelayMs"
-            @update-settle-delay="updateStudioSettleDelayMs"
-            @batch-capture-uncaptured="startBatchCaptureAllUncapturedArmor"
-          />
 
           <AgentSettingsPanel />
 
@@ -3906,6 +3922,7 @@ onBeforeUnmount(() => {
           @uninstall="uninstallInstalledMod"
           @capture-studio-cover="captureSingleStudioCover"
           @open-studio-cover="openStudioCoverLightbox"
+          @open-mod-card-detail="openModCardDetailModal"
           @batch-capture-studio-covers="captureBatchStudioCovers"
           @cancel-studio-batch-capture="cancelBatchStudioCapture"
         />
@@ -3915,9 +3932,37 @@ onBeforeUnmount(() => {
         :mod="lightboxStudioMod"
         :cover="lightboxStudioMod ? studioCovers[lightboxStudioMod.id] ?? null : null"
         :capturing="Boolean(lightboxStudioMod && capturingStudioModId === lightboxStudioMod.id)"
-        @close="lightboxStudioMod = null"
+        :toggling-enabled="Boolean(lightboxStudioMod && activeModAction === lightboxStudioMod.id)"
+        :capture-error="modLibraryError"
+        @close="lightboxStudioModId = ''; modLibraryError = ''"
         @recapture="captureSingleStudioCover"
         @delete-cover="deleteSingleStudioCover"
+        @enable="enableInstalledMod"
+        @disable="disableInstalledMod"
+      />
+
+      <ModCardDetailModal
+        :mod="detailCardMod"
+        :branch-group="detailCardBranchGroup"
+        :branch-mods="detailCardBranchMods"
+        :categories="modCategories"
+        :game-text-language="gameTextLanguage"
+        :conflicting-mod-ids="conflictingModIds"
+        :conflict-partner-names="conflictPartnerNames"
+        :studio-covers="studioCovers"
+        :active-mod-action="activeModAction"
+        :capturing-studio-mod-id="capturingStudioModId"
+        :opening-mod-folder-id="openingModFolderId"
+        :busy-global="Boolean(activeBatchAction || studioBatchProgress?.running || isUpdatingBranchGroups)"
+        :capture-error="modLibraryError"
+        @close="detailCardTarget = null; modLibraryError = ''"
+        @enable="enableInstalledMod"
+        @disable="disableInstalledMod"
+        @uninstall="uninstallInstalledMod"
+        @open-folder="showInstalledModFolder"
+        @manage-remap="(m) => { detailCardTarget = null; openRemapManager(m); }"
+        @capture-studio-cover="captureSingleStudioCover"
+        @delete-studio-cover="deleteSingleStudioCover"
       />
 
       <div v-if="installedModList?.warnings.length" class="preview-block">
@@ -4024,6 +4069,25 @@ onBeforeUnmount(() => {
         <p v-else class="hint">当前没有需要处理的 MOD 冲突组。</p>
       </section>
     </section>
+        </div>
+
+        <div v-show="activeView === 'appearance'" class="workspace-page appearance-workspace-page">
+          <AppearanceGalleryView
+            :active="activeView === 'appearance'"
+            :game-dir-key="gameStatus?.path"
+            :mods="installedMods"
+            :studio-covers="studioCovers"
+            :batch-progress="studioBatchProgress"
+            :capturing-mod-id="capturingStudioModId"
+            :settle-delay-ms="studioSettleDelayMs"
+            :is-launching-game="isLaunchingGame"
+            :capture-error="modLibraryError"
+            @open-cover="openStudioCoverLightbox"
+            @update-settle-delay="updateStudioSettleDelayMs"
+            @start-batch-uncaptured="startBatchCaptureAllUncapturedArmor"
+            @cancel-batch-capture="cancelBatchStudioCapture"
+            @launch-game="launchGame"
+          />
         </div>
 
         <div v-show="activeView === 'agent'" class="workspace-page agent-workspace">
@@ -4477,6 +4541,25 @@ onBeforeUnmount(() => {
 
 .workspace-content.library-content {
   padding: 0 0 44px;
+}
+
+.workspace-content.appearance-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 18px 0;
+}
+
+.workspace-page.appearance-workspace-page {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  max-width: none;
+  width: 100%;
+  margin: 0;
 }
 
 .workspace-content.agent-content {

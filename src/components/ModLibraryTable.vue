@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type {
   InstalledModSummary,
   ModBranchGroup,
@@ -7,9 +7,10 @@ import type {
   ModMetadataPatch,
   ModelReplacement,
 } from "../api/modLibrary";
-import type {
-  StudioBatchCaptureProgress,
-  StudioPreviewCoverEntry,
+import {
+  getStudioPreviewCoverFull,
+  type StudioBatchCaptureProgress,
+  type StudioPreviewCoverEntry,
 } from "../api/studioPreview";
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
@@ -74,6 +75,7 @@ const emit = defineEmits<{
   ungroupMods: [mods: InstalledModSummary[]];
   captureStudioCover: [mod: InstalledModSummary];
   openStudioCover: [mod: InstalledModSummary];
+  openModCardDetail: [payload: { mod: InstalledModSummary; branchGroup: ModBranchGroup | null; branchMods: InstalledModSummary[] }];
   batchCaptureStudioCovers: [mods: InstalledModSummary[], skipExisting: boolean];
   cancelStudioBatchCapture: [];
 }>();
@@ -139,15 +141,218 @@ function isArmorStudioCaptureEligible(mod: InstalledModSummary) {
 const selectedArmorCaptureMods = computed(() =>
   selectedMods.value.filter((mod) => isArmorStudioCaptureEligible(mod)),
 );
-const visibleUncapturedArmorMods = computed(() =>
-  props.mods.filter((mod) => isArmorStudioCaptureEligible(mod) && !props.studioCovers[mod.id]),
-);
 const studioBatchRunning = computed(() => Boolean(props.studioBatchProgress?.running));
 const studioBatchPercent = computed(() => {
   const p = props.studioBatchProgress;
   if (!p || p.total <= 0) return 0;
   return Math.min(100, Math.round((p.completed / p.total) * 100));
 });
+
+const LIBRARY_VIEW_MODE_STORAGE_KEY = "acumod.libraryViewMode";
+const PREVIEW_FIRST_STORAGE_KEY = "acumod.iconPreviewFirst";
+function loadStoredViewMode(): "list" | "grid" {
+  try {
+    return window.localStorage.getItem(LIBRARY_VIEW_MODE_STORAGE_KEY) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}
+function loadStoredPreviewFirst(): boolean {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_FIRST_STORAGE_KEY);
+    return raw === null ? true : raw !== "false";
+  } catch {
+    return true;
+  }
+}
+
+const viewMode = ref<"list" | "grid">(loadStoredViewMode());
+const previewFirst = ref<boolean>(loadStoredPreviewFirst());
+
+/** 图标模式下可视区懒加载的高清 540px 立绘缓存（key = `${modId}:${capturedAtMs}`），避免拉伸 120px 缩略图发糊。 */
+const hdCoverUrls = reactive<Record<string, string>>({});
+const loadingHdKeys = new Set<string>();
+let iconCoverObserver: IntersectionObserver | null = null;
+
+function setViewMode(mode: "list" | "grid") {
+  viewMode.value = mode;
+  try {
+    window.localStorage.setItem(LIBRARY_VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+function togglePreviewFirst() {
+  previewFirst.value = !previewFirst.value;
+  try {
+    window.localStorage.setItem(PREVIEW_FIRST_STORAGE_KEY, String(previewFirst.value));
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+function coverCacheKey(modId: string): string {
+  const ts = props.studioCovers[modId]?.capturedAtMs ?? 0;
+  return `${modId}:${ts}`;
+}
+
+function iconCardCoverSrc(card: IconGridCardItem): string {
+  if (!card.cover) return "";
+  const key = coverCacheKey(card.cover.modId);
+  return hdCoverUrls[key] || card.cover.thumbDataUrl;
+}
+
+async function ensureIconHdCoverLoaded(modId: string) {
+  if (!props.studioCovers[modId]) return;
+  const key = coverCacheKey(modId);
+  if (hdCoverUrls[key] || loadingHdKeys.has(key)) return;
+  loadingHdKeys.add(key);
+  try {
+    const full = await getStudioPreviewCoverFull(modId);
+    hdCoverUrls[key] = full.fullDataUrl;
+  } catch {
+    // 失败时保留缩略图
+  } finally {
+    loadingHdKeys.delete(key);
+  }
+}
+
+function bindIconCardLazyHd(el: Element | null, coverModId: string | null) {
+  if (!el || !coverModId || !iconCoverObserver) return;
+  (el as HTMLElement).dataset.coverModId = coverModId;
+  iconCoverObserver.observe(el);
+}
+
+interface IconGridCardItem {
+  key: string;
+  title: string;
+  mod: InstalledModSummary;
+  branchGroup: ModBranchGroup | null;
+  branchMods: InstalledModSummary[];
+  cover: StudioPreviewCoverEntry | null;
+  enabled: boolean;
+  hasConflict: boolean;
+  checked: boolean;
+  indeterminate: boolean;
+}
+
+/** 图标模式下将分支组合并为 1 张折叠卡片，普通 MOD 各自 1 张卡片；开启「带预览优先」时稳定置顶有封面项。 */
+const iconGridCards = computed<IconGridCardItem[]>(() => {
+  const items: IconGridCardItem[] = [];
+  const emittedGroupIds = new Set<string>();
+
+  for (const mod of props.mods) {
+    const group = branchGroupForMod(mod);
+    if (group) {
+      if (emittedGroupIds.has(group.id)) {
+        continue;
+      }
+      emittedGroupIds.add(group.id);
+      const members = branchGroupMembers(group);
+      const activeMember = members.find((m) => m.enabled) ?? members[0] ?? mod;
+      const coverMember =
+        members.find((m) => m.enabled && props.studioCovers[m.id]) ??
+        members.find((m) => props.studioCovers[m.id]) ??
+        null;
+      const selState = branchGroupSelectionState(group);
+      items.push({
+        key: `group:${group.id}`,
+        title: group.name,
+        mod: activeMember,
+        branchGroup: group,
+        branchMods: members,
+        cover: coverMember ? props.studioCovers[coverMember.id] ?? null : null,
+        enabled: members.some((m) => m.enabled),
+        hasConflict: members.some((m) => props.conflictingModIds.has(m.id)),
+        checked: selState.checked,
+        indeterminate: selState.indeterminate,
+      });
+    } else {
+      items.push({
+        key: `mod:${mod.id}`,
+        title: mod.name,
+        mod,
+        branchGroup: null,
+        branchMods: [],
+        cover: props.studioCovers[mod.id] ?? null,
+        enabled: mod.enabled,
+        hasConflict: props.conflictingModIds.has(mod.id),
+        checked: selectedModIds.value.has(mod.id),
+        indeterminate: false,
+      });
+    }
+  }
+
+  if (previewFirst.value) {
+    const withCover = items.filter((item) => Boolean(item.cover));
+    const withoutCover = items.filter((item) => !item.cover);
+    return [...withCover, ...withoutCover];
+  }
+  return items;
+});
+
+function toggleIconCardEnabled(card: IconGridCardItem) {
+  if (card.branchGroup) {
+    const enabledMembers = card.branchMods.filter((m) => m.enabled);
+    if (enabledMembers.length) {
+      emit("batchDisable", enabledMembers);
+    } else {
+      emit("enable", card.mod);
+    }
+    return;
+  }
+  if (card.mod.enabled) {
+    emit("disable", card.mod);
+  } else {
+    emit("enable", card.mod);
+  }
+}
+
+function isIconCardToggling(card: IconGridCardItem): boolean {
+  if (card.branchGroup) {
+    return card.branchMods.some((m) => props.activeModAction === m.id);
+  }
+  return props.activeModAction === card.mod.id;
+}
+
+onMounted(() => {
+  iconCoverObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          const modId = (entry.target as HTMLElement).dataset.coverModId;
+          if (modId) {
+            void ensureIconHdCoverLoaded(modId);
+          }
+          iconCoverObserver?.unobserve(entry.target);
+        }
+      }
+    },
+    { rootMargin: "260px 0px" },
+  );
+});
+
+onBeforeUnmount(() => {
+  iconCoverObserver?.disconnect();
+  iconCoverObserver = null;
+});
+
+function toggleIconCardSelection(card: IconGridCardItem, event: Event) {
+  if (card.branchGroup) {
+    toggleBranchGroupSelection(card.branchGroup, event);
+  } else {
+    toggleModSelection(card.mod.id, event);
+  }
+}
+
+function openIconCardDetail(card: IconGridCardItem) {
+  emit("openModCardDetail", {
+    mod: card.mod,
+    branchGroup: card.branchGroup,
+    branchMods: card.branchMods,
+  });
+}
 
 function branchGroupForMod(mod: InstalledModSummary) {
   return branchGroupByModId.value.get(mod.id) ?? null;
@@ -830,6 +1035,42 @@ watch(
         <span>{{ selectedMods.length ? `已选择 ${selectedMods.length} 项` : "选择当前结果" }}</span>
       </label>
       <div class="batch-actions">
+        <div class="view-mode-switch" role="group" aria-label="MOD 库查看模式">
+          <button
+            type="button"
+            class="view-mode-btn"
+            :class="{ active: viewMode === 'list' }"
+            :aria-pressed="viewMode === 'list'"
+            title="列表模式"
+            @click="setViewMode('list')"
+          >
+            <UiIcon name="list" />
+            <span>列表</span>
+          </button>
+          <button
+            type="button"
+            class="view-mode-btn"
+            :class="{ active: viewMode === 'grid' }"
+            :aria-pressed="viewMode === 'grid'"
+            title="图标模式"
+            @click="setViewMode('grid')"
+          >
+            <UiIcon name="grid" />
+            <span>图标</span>
+          </button>
+        </div>
+        <button
+          v-if="viewMode === 'grid'"
+          type="button"
+          class="preview-first-toggle"
+          :class="{ active: previewFirst }"
+          :aria-pressed="previewFirst"
+          title="开启后，有实机封面的 MOD 会优先排在前面"
+          @click="togglePreviewFirst"
+        >
+          <span class="preview-first-dot" aria-hidden="true"></span>
+          <span>带预览优先</span>
+        </button>
         <button
           type="button"
           class="batch-action-button"
@@ -873,17 +1114,6 @@ watch(
         >
           <UiIcon name="camera" />
           <span>拍实机封面 {{ selectedArmorCaptureMods.length }} 项</span>
-        </button>
-        <button
-          type="button"
-          class="batch-action-button studio-capture-batch-btn"
-          v-else-if="visibleUncapturedArmorMods.length"
-          :disabled="isRowActionDisabled()"
-          title="自动跳过已有封面，依次在 MHW 选档界面拍摄当前列表里未拍封面的全部防具 MOD"
-          @click="$emit('batchCaptureStudioCovers', visibleUncapturedArmorMods, true)"
-        >
-          <UiIcon name="camera" />
-          <span>一键补拍防具封面 ({{ visibleUncapturedArmorMods.length }})</span>
         </button>
         <button
           type="button"
@@ -939,7 +1169,81 @@ watch(
       </p>
     </div>
 
-    <div ref="modTableScroll" class="mod-table-scroll">
+    <div v-if="viewMode === 'grid'" class="mod-icon-grid-scroll">
+      <div class="mod-icon-grid">
+        <article
+          v-for="card in iconGridCards"
+          :key="card.key"
+          :ref="(el) => bindIconCardLazyHd(el as Element | null, card.cover?.modId ?? null)"
+          class="mod-icon-card"
+          :class="{
+            'is-enabled': card.enabled,
+            'is-selected': card.checked,
+            'has-conflict': card.hasConflict,
+          }"
+          @click="openIconCardDetail(card)"
+        >
+          <div class="mod-icon-cover">
+            <img
+              v-if="card.cover"
+              :src="iconCardCoverSrc(card)"
+              :alt="card.title"
+              class="mod-icon-cover-img"
+              loading="lazy"
+            />
+            <div v-else class="mod-icon-cover-placeholder">
+              <UiIcon
+                :name="isArmorStudioCaptureEligible(card.mod) ? 'gallery' : 'layers'"
+                class="placeholder-icon"
+              />
+              <span class="placeholder-title">{{ card.title }}</span>
+            </div>
+
+            <label
+              class="mod-icon-checkbox"
+              :aria-label="`选择 ${card.title}`"
+              @click.stop
+            >
+              <input
+                type="checkbox"
+                :checked="card.checked"
+                :indeterminate="card.indeterminate"
+                :disabled="isRowActionDisabled()"
+                @change="toggleIconCardSelection(card, $event)"
+              />
+            </label>
+
+            <span v-if="card.branchGroup" class="mod-icon-branch-badge">
+              分支 · {{ card.branchMods.length }}
+            </span>
+          </div>
+
+          <div class="mod-icon-footer">
+            <button
+              type="button"
+              class="mod-icon-power-btn"
+              :class="{
+                enabled: card.enabled,
+                busy: isIconCardToggling(card),
+              }"
+              :disabled="isRowActionDisabled()"
+              :aria-pressed="card.enabled"
+              :aria-label="card.enabled ? `禁用 ${card.title}` : `启用 ${card.title}`"
+              :title="card.enabled ? '已启用，点击禁用' : '未启用，点击启用'"
+              @click.stop="toggleIconCardEnabled(card)"
+            >
+              <UiIcon v-if="isIconCardToggling(card)" class="spinning-icon" name="loader" />
+              <UiIcon v-else name="power" />
+            </button>
+            <div class="mod-icon-title" :title="card.title">
+              {{ card.title }}
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <div v-else ref="modTableScroll" class="mod-table-scroll">
       <div
         v-if="reorderIndicatorTop !== null"
         class="reorder-indicator"
@@ -2999,9 +3303,9 @@ watch(
   height: 50px;
   margin-right: 8px;
   padding: 0;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid var(--ui-border-strong);
   border-radius: 5px;
-  background: #07090d;
+  background: #141312;
   overflow: hidden;
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
@@ -3009,9 +3313,9 @@ watch(
 
 .studio-cover-thumb-btn:hover,
 .studio-cover-thumb-btn:focus-visible {
-  transform: scale(1.08);
-  border-color: #60a5fa;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  transform: scale(1.06);
+  border-color: var(--ui-accent);
+  box-shadow: 0 4px 12px rgba(217, 119, 87, 0.24);
 }
 
 .studio-cover-thumb-img {
@@ -3028,16 +3332,16 @@ watch(
 }
 
 .studio-camera-btn.has-cover {
-  color: #60a5fa;
+  color: var(--ui-accent);
 }
 
 .studio-batch-banner {
   margin: 8px 0 10px;
   padding: 10px 14px;
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.72);
-  color: #e2e8f0;
+  border: 1px solid rgba(217, 119, 87, 0.35);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -3056,11 +3360,12 @@ watch(
   align-items: center;
   gap: 7px;
   font-size: 12.5px;
+  color: var(--ui-text);
   min-width: 0;
 }
 
 .studio-batch-current-name {
-  color: #93c5fd;
+  color: var(--ui-accent);
   max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3075,41 +3380,317 @@ watch(
 
 .studio-batch-counters {
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--ui-muted);
 }
 
 .studio-batch-cancel-btn {
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid rgba(248, 113, 113, 0.45);
-  background: rgba(239, 68, 68, 0.16);
-  color: #fecaca;
+  border: 1px solid rgba(186, 91, 81, 0.4);
+  background: var(--ui-red-soft);
+  color: var(--ui-red);
   font-size: 12px;
   cursor: pointer;
 }
 
 .studio-batch-cancel-btn:hover {
-  background: rgba(239, 68, 68, 0.28);
+  background: rgba(186, 91, 81, 0.18);
 }
 
 .studio-batch-track {
   height: 6px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.2);
+  background: #e7e4dc;
   overflow: hidden;
 }
 
 .studio-batch-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  background: linear-gradient(90deg, var(--ui-accent), #e38c6e);
   transition: width 0.25s ease;
 }
 
 .studio-batch-last-error {
   margin: 0;
   font-size: 11.5px;
-  color: #fca5a5;
+  color: var(--ui-red);
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  background: #ece9e1;
+  gap: 2px;
+}
+
+.view-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid transparent !important;
+  border-radius: 4px;
+  background: transparent !important;
+  color: var(--ui-muted) !important;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.view-mode-btn:hover {
+  color: var(--ui-text) !important;
+  background: rgba(255, 255, 255, 0.55) !important;
+}
+
+.view-mode-btn.active {
+  border-color: var(--ui-border) !important;
+  background: var(--ui-surface) !important;
+  color: var(--ui-text) !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(45, 42, 38, 0.08);
+}
+
+.view-mode-btn.active :deep(.ui-icon) {
+  color: var(--ui-accent);
+}
+
+.preview-first-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border-strong) !important;
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface) !important;
+  color: var(--ui-muted) !important;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.preview-first-toggle:hover {
+  color: var(--ui-text) !important;
+  background: var(--ui-surface-hover) !important;
+}
+
+.preview-first-toggle.active {
+  border-color: rgba(217, 119, 87, 0.45) !important;
+  background: var(--ui-accent-soft) !important;
+  color: #8f472e !important;
+  font-weight: 600;
+}
+
+.preview-first-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c7c1b6;
+}
+
+.preview-first-toggle.active .preview-first-dot {
+  background: var(--ui-accent);
+}
+
+.mod-icon-grid-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  background: var(--ui-canvas);
+}
+
+.mod-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 16px;
+}
+
+.mod-icon-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mod-icon-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--ui-border-strong);
+  box-shadow: 0 8px 20px rgba(45, 42, 38, 0.09);
+}
+
+.mod-icon-card.is-enabled {
+  border-color: rgba(154, 101, 72, 0.55);
+}
+
+.mod-icon-card.is-selected {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px var(--ui-accent-soft);
+}
+
+.mod-icon-card.has-conflict {
+  border-color: rgba(168, 120, 45, 0.6);
+}
+
+.mod-icon-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background: #f1efe8;
+  overflow: hidden;
+}
+
+.mod-icon-cover-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #141312;
+}
+
+.mod-icon-cover-placeholder {
+  width: 100%;
+  height: 100%;
+  padding: 16px 12px;
+  background: linear-gradient(155deg, #f5f3ec 0%, #eae6dc 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.placeholder-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--ui-dim);
+  opacity: 0.8;
+}
+
+.placeholder-title {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ui-text-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.mod-icon-checkbox {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--ui-surface);
+  box-shadow: 0 1px 3px rgba(45, 42, 38, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mod-icon-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
+}
+
+.mod-icon-branch-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 87, 0.35);
+  background: rgba(255, 255, 255, 0.92);
+  color: #8f472e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mod-icon-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 9px;
+  border-top: 1px solid #efede7;
+  background: var(--ui-surface);
+  min-height: 46px;
+}
+
+.mod-icon-power-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-strong) !important;
+  background: var(--ui-surface-raised) !important;
+  color: var(--ui-muted) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mod-icon-power-btn :deep(.ui-icon) {
+  width: 14px;
+  height: 14px;
+}
+
+.mod-icon-power-btn:hover:not(:disabled) {
+  border-color: var(--ui-accent) !important;
+  color: var(--ui-accent) !important;
+  background: var(--ui-accent-soft) !important;
+}
+
+.mod-icon-power-btn.enabled {
+  border-color: rgba(154, 101, 72, 0.45) !important;
+  background: var(--ui-green-soft) !important;
+  color: var(--ui-green) !important;
+}
+
+.mod-icon-power-btn.enabled:hover:not(:disabled) {
+  background: rgba(154, 101, 72, 0.2) !important;
+  color: #7c4d34 !important;
+}
+
+.mod-icon-power-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mod-icon-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--ui-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
 }
 
 @keyframes subtle-pulse {

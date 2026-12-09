@@ -16,10 +16,6 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
     title: "MOD 库",
     description: "",
   },
-  import: {
-    title: "导入 MOD",
-    description: "可直接拖动压缩包或文件夹到窗口内安装 MOD，也可在下方手动选择导入。",
-  },
   conflicts: {
     title: "冲突管理",
     description: "按全局优先级排序冲突 MOD，并查看每个冲突位置与文件生效归属。",
@@ -34,7 +30,7 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
   },
   settings: {
     title: "设置",
-    description: "确认游戏目录和桌面应用状态。",
+    description: "管理游戏目录、旧盒子迁移、AI 配置与桌面应用状态。",
   },
 };
 </script>

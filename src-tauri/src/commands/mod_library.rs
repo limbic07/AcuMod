@@ -1,5 +1,8 @@
 use crate::operations::run_blocking_operation;
 use crate::services::legacy_box::{self, LegacyBoxImportResult, LegacyBoxScan};
+use crate::services::mod_library::import_session::{
+    self, ExecuteImportSessionRequest, ExecuteImportSessionResult, ImportSessionPlan,
+};
 use crate::services::mod_library::{
     self, ApplyConflictOrderPlan, ApplyConflictOrderResult, ApplyGlobalConflictOrderPlan,
     ApplyGlobalConflictOrderResult, BatchModAction, BatchModOperationResult, InstalledModList,
@@ -325,6 +328,48 @@ pub async fn install_mod_branches(
         },
     )
     .await
+}
+
+/// 统一分析一个或多个本地压缩包/文件夹，返回导入会话计划（含文件分类、自动识别与推荐标签）。
+#[tauri::command]
+pub async fn analyze_import_sources(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<ImportSessionPlan, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "analyzeImportSources",
+        "正在解包并分析 MOD",
+        move |progress| {
+            import_session::analyze_import_sources_with_progress(&worker_app, paths, &progress)
+        },
+    )
+    .await
+}
+
+/// 按用户在导入弹窗中确认的名称、标签、备注与文件勾选执行统一导入，并清理会话暂存。
+#[tauri::command]
+pub async fn execute_import_session(
+    app: tauri::AppHandle,
+    request: ExecuteImportSessionRequest,
+) -> Result<ExecuteImportSessionResult, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "executeImportSession",
+        "正在导入 MOD 到本地库",
+        move |progress| {
+            import_session::execute_import_session_with_progress(&worker_app, request, &progress)
+        },
+    )
+    .await
+}
+
+/// 取消指定导入会话并清理其解包暂存目录。
+#[tauri::command]
+pub fn cancel_import_session(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
+    import_session::cancel_import_session(&app, session_id)
 }
 
 /// 将现有 MOD 组织为新的分支组。

@@ -23,8 +23,8 @@ use super::mod_state_sync::{
     ModStateSyncResult,
 };
 use super::model_recognition::{
-    recognize_model_replacements, recognize_model_replacements_with_evam, summarize_effect_paths,
-    EffectRecognitionSummary, EvamRecognitionFile, ModelReplacement,
+    self, recognize_model_replacements, recognize_model_replacements_with_evam,
+    summarize_effect_paths, EffectRecognitionSummary, EvamRecognitionFile, ModelReplacement,
 };
 use super::model_remap::{
     build_effective_remap_files, build_effective_remap_files_with_armor_dat,
@@ -32,6 +32,9 @@ use super::model_remap::{
     rewrite_mrl3_texture_paths, special_character_armor_target_warning, EffectiveRemapFile,
     EvamSlingerIdRewrite, ModelRemapGroup, ModelRemapSelection,
 };
+
+#[path = "mod_import_session.rs"]
+pub mod import_session;
 
 const PREVIEW_FILE_LIMIT: usize = 200;
 const CURRENT_MOD_MANIFEST_SCHEMA_VERSION: u32 = 18;

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import UiIcon from "./UiIcon.vue";
 
-export type WorkspaceView = "library" | "import" | "conflicts" | "appearance" | "agent" | "settings";
+export type WorkspaceView = "library" | "conflicts" | "appearance" | "agent" | "settings";
 
 defineProps<{
   activeView: WorkspaceView;
+  isImportModalOpen: boolean;
   conflictCount: number;
   modCount: number;
   enabledModCount: number;
@@ -13,6 +14,7 @@ defineProps<{
 
 defineEmits<{
   select: [view: WorkspaceView];
+  openImport: [];
   launchGame: [];
 }>();
 </script>
@@ -30,8 +32,8 @@ defineEmits<{
     <button
       type="button"
       class="import-shortcut"
-      :class="{ active: activeView === 'import' }"
-      @click="$emit('select', 'import')"
+      :class="{ active: isImportModalOpen }"
+      @click="$emit('openImport')"
     >
       <span><UiIcon name="plus" />导入 MOD</span>
     </button>

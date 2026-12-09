@@ -57,6 +57,101 @@ export interface ModBranchImportResult {
   message: string;
 }
 
+/** 统一导入会话中单个待导入文件的分类与目标路径描述。 */
+export interface ImportPlanFile {
+  sourcePath: string;
+  sourceRelativePath: string;
+  deployRelativePath: string;
+  category: "nativePc" | "splCSharp" | "gameRootLoader" | "nonGameExtra" | "unknownExtra" | string;
+  reason: string;
+  defaultSelected: boolean;
+  sizeBytes: number;
+}
+
+/** 单个 MOD 单元的分析结果（单 MOD 含 1 项，多分支/合集含多项）。 */
+export interface ImportUnitPlan {
+  unitId: string;
+  suggestedName: string;
+  relativeLabel: string;
+  deployRoot: "nativePC" | "gameRoot" | "mixed" | string;
+  detectionMethod: string;
+  requiresGameRootConfirmation: boolean;
+  nameConflictWith: string | null;
+  suggestedUniqueName: string;
+  duplicateContentModName: string | null;
+  recognizedTargets: ModelReplacement[];
+  suggestedCategoryIds: string[];
+  suggestedNewCategoryNames: string[];
+  files: ImportPlanFile[];
+  warnings: string[];
+}
+
+/** 单个拖入/选择的压缩包或文件夹分析结果。 */
+export interface ImportSourcePlan {
+  sourceId: string;
+  originalPath: string;
+  displayName: string;
+  sourceKind: "archive" | "folder" | string;
+  packageKind: "single" | "variants" | "collection" | "empty" | "error" | string;
+  suggestedAsBranchGroup: boolean;
+  suggestedGroupName: string;
+  units: ImportUnitPlan[];
+  warnings: string[];
+  error: string | null;
+}
+
+/** 一次统一导入会话的完整分析计划。 */
+export interface ImportSessionPlan {
+  sessionId: string;
+  items: ImportSourcePlan[];
+  warnings: string[];
+}
+
+export interface ImportSelectedFileDecision {
+  sourcePath: string;
+  sourceRelativePath: string;
+  deployRelativePath: string;
+}
+
+export interface ImportUnitDecision {
+  unitId: string;
+  name: string;
+  note: string;
+  categoryIds: string[];
+  useAutoCategories: boolean;
+  allowGameRoot: boolean;
+  files: ImportSelectedFileDecision[];
+}
+
+export interface ImportSourceDecision {
+  sourceId: string;
+  originalPath: string;
+  asBranchGroup: boolean;
+  groupName: string | null;
+  units: ImportUnitDecision[];
+}
+
+export interface ExecuteImportSessionRequest {
+  sessionId: string;
+  sources: ImportSourceDecision[];
+}
+
+export interface ExecutedImportSourceResult {
+  sourceId: string;
+  displayName: string;
+  group: ModBranchGroup | null;
+  installedMods: ModInstallResult[];
+}
+
+export interface ExecuteImportSessionResult {
+  sessionId: string;
+  sources: ExecutedImportSourceResult[];
+  installedCount: number;
+  totalFileCount: number;
+  warnings: string[];
+  message: string;
+}
+
 export interface ModImportPreview {
   sourcePath: string;
   originalSourcePath: string;
@@ -1010,6 +1105,23 @@ export function applyConflictOrder(
     groupId,
     confirmOverwrite,
   });
+}
+
+/** 统一分析一个或多个压缩包/文件夹，返回供导入弹窗展示与编辑的完整会话计划。 */
+export function analyzeImportSources(paths: string[]): Promise<ImportSessionPlan> {
+  return invoke<ImportSessionPlan>("analyze_import_sources", { paths });
+}
+
+/** 按用户在导入弹窗中确认的名称、标签、备注与文件勾选执行导入，并自动清理暂存。 */
+export function executeImportSession(
+  request: ExecuteImportSessionRequest,
+): Promise<ExecuteImportSessionResult> {
+  return invoke<ExecuteImportSessionResult>("execute_import_session", { request });
+}
+
+/** 取消导入会话并清理其解包暂存目录。 */
+export function cancelImportSession(sessionId: string): Promise<void> {
+  return invoke<void>("cancel_import_session", { sessionId });
 }
 
 /** 预览按全局冲突 MOD 优先级增量应用后的变更文件数与覆盖风险。 */

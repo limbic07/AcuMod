@@ -287,7 +287,9 @@ body,
 #app .sort-command.primary:not(:disabled),
 #app .dialog-actions .primary-button,
 #app .primary-button,
-#app .import-submit-button {
+#app .import-submit-button,
+#app .import-primary-btn,
+#app .import-tag-chip.selected {
   border-color: var(--ui-accent);
   color: #ffffff;
   background: var(--ui-accent);
@@ -297,9 +299,33 @@ body,
 #app .agent-composer button:hover:not(:disabled),
 #app .confirm-plan-button:hover:not(:disabled),
 #app .sort-command.primary:hover:not(:disabled),
-#app .dialog-actions .primary-button:hover:not(:disabled) {
+#app .dialog-actions .primary-button:hover:not(:disabled),
+#app .import-primary-btn:hover:not(:disabled),
+#app .import-tag-chip.selected:hover:not(:disabled) {
   border-color: var(--ui-accent-hover);
+  color: #ffffff;
   background: var(--ui-accent-hover);
+}
+
+#app .import-link-btn,
+#app .import-files-toggle {
+  border-color: transparent;
+  background: transparent;
+}
+
+#app .import-link-btn {
+  color: var(--ui-accent);
+}
+
+#app .import-link-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-accent-hover);
+}
+
+#app .import-files-toggle:hover:not(:disabled) {
+  border-color: transparent;
+  background: #f3eee5;
 }
 
 #app .facts {

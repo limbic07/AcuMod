@@ -197,7 +197,7 @@ body,
   background: var(--ui-surface);
 }
 
-#app input,
+#app input:not([type="checkbox"]):not([type="radio"]),
 #app select,
 #app textarea,
 #app .game-text-language-control select,

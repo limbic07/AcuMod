@@ -16,6 +16,16 @@ export interface ModImportFilePreview {
   deployRelativePath: string;
 }
 
+/** 识别到的标准内容根目录外文件或非游戏杂项，交由用户确认是否一并导入。 */
+export interface ModImportExtraFile {
+  sourcePath: string;
+  sourceRelativePath: string;
+  deployRelativePath: string;
+  category: "gameRootLoader" | "unknownExtra" | "nonGameExtra" | string;
+  reason: string;
+  defaultSelected: boolean;
+}
+
 export interface ModImportCandidate {
   rootPath: string;
   sourceRootPath: string;
@@ -55,9 +65,11 @@ export interface ModImportPreview {
   deployRoot: string;
   contentRootPath: string | null;
   requiresGameRootConfirmation: boolean;
+  requiresExtraFilesConfirmation: boolean;
   message: string;
   fileCount: number;
   files: ModImportFilePreview[];
+  extraFiles: ModImportExtraFile[];
   candidates: ModImportCandidate[];
   warnings: string[];
 }
@@ -442,10 +454,22 @@ export interface ModConflictGroup {
   sharedModelTargets: SharedModelTarget[];
 }
 
+export interface ModConflictFileEntry {
+  deployRelativePath: string;
+  /** 竞争该文件的全部已启用 MOD ID，已按当前全局优先级从高到低排列。 */
+  participantModIds: string[];
+  /** 当前优先级最高、实际胜出并生效的 MOD ID。 */
+  winnerModId: string;
+}
+
 export interface ModConflictReport {
   conflictCount: number;
   conflictFileCount: number;
   groups: ModConflictGroup[];
+  /** 所有涉及冲突的已启用 MOD 全局优先级顺序（索引 0 优先级最高）。 */
+  globalPriorityOrder: string[];
+  /** 全部发生冲突的文件明细（含竞争 MOD 列表与胜出者）。 */
+  conflictFileEntries: ModConflictFileEntry[];
   warnings: string[];
   message: string;
 }
@@ -487,6 +511,22 @@ export interface ApplyConflictOrderResult {
   groupId: string;
   appliedFileCount: number;
   skippedFileCount: number;
+  warnings: string[];
+  message: string;
+}
+
+export interface ApplyGlobalConflictOrderPlan {
+  conflictModCount: number;
+  conflictFileCount: number;
+  changedFileCount: number;
+  requiresOverwriteConfirmation: boolean;
+  warnings: string[];
+  message: string;
+}
+
+export interface ApplyGlobalConflictOrderResult {
+  appliedFileCount: number;
+  unchangedFileCount: number;
   warnings: string[];
   message: string;
 }
@@ -782,15 +822,20 @@ export function previewModImport(
   });
 }
 
+/** 从本地文件夹或压缩包解包暂存目录导入 MOD，可选携带用户勾选的额外外层文件。 */
 export function installModFromFolder(
   path: string,
   allowGameRoot: boolean,
   preferredName: string | null = null,
+  includedExtraSourcePaths: string[] | null = null,
+  originalSourcePath: string | null = null,
 ): Promise<ModInstallResult> {
   return invoke<ModInstallResult>("install_mod_from_folder", {
     path,
     allowGameRoot,
     preferredName,
+    includedExtraSourcePaths,
+    originalSourcePath,
   });
 }
 
@@ -963,6 +1008,26 @@ export function applyConflictOrder(
 ): Promise<ApplyConflictOrderResult> {
   return invoke<ApplyConflictOrderResult>("apply_conflict_order", {
     groupId,
+    confirmOverwrite,
+  });
+}
+
+/** 预览按全局冲突 MOD 优先级增量应用后的变更文件数与覆盖风险。 */
+export function previewApplyGlobalConflictOrder(
+  modOrder: string[],
+): Promise<ApplyGlobalConflictOrderPlan> {
+  return invoke<ApplyGlobalConflictOrderPlan>("preview_apply_global_conflict_order", {
+    modOrder,
+  });
+}
+
+/** 保存全局冲突 MOD 优先级并增量同步归属变化的冲突文件到游戏目录。 */
+export function applyGlobalConflictOrder(
+  modOrder: string[],
+  confirmOverwrite: boolean,
+): Promise<ApplyGlobalConflictOrderResult> {
+  return invoke<ApplyGlobalConflictOrderResult>("apply_global_conflict_order", {
+    modOrder,
     confirmOverwrite,
   });
 }

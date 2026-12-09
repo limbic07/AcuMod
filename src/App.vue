@@ -11,6 +11,7 @@ import ModCategoryManager from "./components/ModCategoryManager.vue";
 import ModLibraryTable from "./components/ModLibraryTable.vue";
 import ModLibraryToolbar from "./components/ModLibraryToolbar.vue";
 import AppearanceGalleryView from "./components/AppearanceGalleryView.vue";
+import ConflictManagerView from "./components/ConflictManagerView.vue";
 import ModCardDetailModal from "./components/ModCardDetailModal.vue";
 import ModPresetPopover from "./components/ModPresetPopover.vue";
 import OperationStatusBar from "./components/OperationStatusBar.vue";
@@ -57,7 +58,7 @@ import {
 import {
   applyModPreset,
   applyModRemap,
-  applyConflictOrder,
+  applyGlobalConflictOrder,
   batchUpdateMods,
   createModBranchGroup,
   createModCategory,
@@ -75,10 +76,9 @@ import {
   installModFromFolder,
   importLegacyBoxMods,
   listModPresets,
-  moveConflictParticipant,
   moveModLibraryItems,
   openInstalledModFolder,
-  previewApplyConflictOrder,
+  previewApplyGlobalConflictOrder,
   previewApplyModPreset,
   previewEnableMod,
   previewModImport,
@@ -109,7 +109,6 @@ import {
   type ModImportPreview,
   type ModArchiveImportOutcome,
   type ModInstallResult,
-  type ModLibraryStatus,
   type ModPreset,
   type ModPresetApplyPlan,
   type ModStateSyncResult,
@@ -144,6 +143,7 @@ type BatchArchiveImportStatus =
   | "importing"
   | "needsRename"
   | "needsCandidate"
+  | "needsConfirmation"
   | "imported"
   | "failed"
   | "skipped";
@@ -162,10 +162,8 @@ interface BatchArchiveImportItem {
 const appInfo = ref<AppInfo | null>(null);
 const gameStatus = ref<GameDirectoryStatus | null>(null);
 const gameTextLanguage = ref<GameTextLanguage>("simplifiedChinese");
-const modLibraryStatus = ref<ModLibraryStatus | null>(null);
 const installedModList = ref<InstalledModList | null>(null);
 const importPreview = ref<ModImportPreview | null>(null);
-const installResult = ref<ModInstallResult | null>(null);
 const duplicateImportRequest = ref<DuplicateImportRequest | null>(null);
 const duplicateImportName = ref("");
 const duplicateImportError = ref("");
@@ -199,6 +197,9 @@ const candidateBranchNames = ref<Record<string, string>>({});
 const candidateImportMode = ref<"branchGroup" | "standalone">("branchGroup");
 const candidateGroupName = ref("");
 const candidateSelectionSection = ref<HTMLElement | null>(null);
+const selectedExtraSourcePaths = ref<string[]>([]);
+const pendingImportOriginalSourcePath = ref<string | null>(null);
+const extraFilesConfirmationSection = ref<HTMLElement | null>(null);
 const appError = ref("");
 const gameError = ref("");
 const gameTextError = ref("");
@@ -234,7 +235,6 @@ const isApplyingConflict = ref(false);
 const activeView = ref<WorkspaceView>("library");
 const isLaunchingGame = ref(false);
 const launchGameError = ref("");
-const selectedConflictGroupId = ref("");
 const isDragActive = ref(false);
 const isHandlingDrop = ref(false);
 const pendingDropPaths = ref<string[]>([]);
@@ -245,6 +245,7 @@ const isBatchArchiveImporting = ref(false);
 const batchArchiveImportSummary = ref("");
 const dragError = ref("");
 const conflictActionError = ref("");
+const conflictActionMessage = ref("");
 const isCategoryAction = ref(false);
 const modPresets = ref<ModPreset[]>([]);
 const isPresetAction = ref(false);
@@ -360,7 +361,7 @@ const importStatusLabel = computed(() => {
   }
 
   if (importPreview.value.status === "ready") {
-    return "可导入";
+    return importPreview.value.requiresExtraFilesConfirmation ? "待确认文件" : "可导入";
   }
 
   if (importPreview.value.status === "ambiguous") {
@@ -379,15 +380,21 @@ const importStatusClass = computed(() => {
     return "neutral";
   }
 
-  return importPreview.value.status === "ready" ? "success" : "warning";
+  return importPreview.value.status === "ready" &&
+    !importPreview.value.requiresExtraFilesConfirmation
+    ? "success"
+    : "warning";
 });
 
 const importHeaderMessage = computed(() => {
   const preview = importPreview.value;
   if (!preview) {
-    return "选择 MOD 文件夹或压缩包开始识别。";
+    return "可直接拖动压缩包（.zip / .7z / .rar）或文件夹到窗口任意位置安装 MOD，或在下方选择路径导入。";
   }
   if (preview.status === "ready") {
+    if (preview.requiresExtraFilesConfirmation) {
+      return "已识别 MOD 主体内容，并发现标准目录外的额外文件；请勾选需要一并导入的文件后确认导入。";
+    }
     return "已识别 MOD 内容，可以导入本地 MOD 库。";
   }
   if (preview.status === "ambiguous") {
@@ -398,20 +405,6 @@ const importHeaderMessage = computed(() => {
   }
   return "未找到可导入的 MOD 内容。";
 });
-
-function detectionMethodLabel(method: string) {
-  const labels: Record<string, string> = {
-    multipleCandidates: "多个可选内容根",
-    emptyDirectory: "空目录",
-    userConfirmedGameRoot: "用户确认游戏根目录",
-    unrecognizedRoot: "未识别目录结构",
-    invalidSource: "无效来源",
-    nativePcDirectory: "nativePC 目录",
-    selectedNativePcChildDirectory: "nativePC 一级目录",
-    nativePcChildDirectory: "常见 nativePC 目录",
-  };
-  return labels[method] ?? "未知方式";
-}
 
 function deployRootLabel(deployRoot: string) {
   return deployRoot === "nativePC"
@@ -471,8 +464,7 @@ function formatFileSize(bytes: number) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-const previewedFiles = computed(() => importPreview.value?.files.slice(0, 12) ?? []);
-const installedFiles = computed(() => installResult.value?.files.slice(0, 12) ?? []);
+const previewedFiles = computed(() => importPreview.value?.files.slice(0, 20) ?? []);
 const selectedLegacyBoxMod = computed<LegacyBoxMod | null>(() => {
   const selectedModuleId = selectedLegacyBoxModuleId.value;
   return legacyBoxScan.value?.mods.find((mod) => mod.moduleId === selectedModuleId) ?? null;
@@ -760,16 +752,38 @@ const enabledModCount = computed(
   () => installedMods.value.filter((installedMod) => installedMod.enabled).length,
 );
 const conflictGroups = computed(() => conflictReport.value?.groups ?? []);
-const conflictingModIds = computed(
-  () =>
-    new Set(
-      conflictGroups.value.flatMap((group) =>
-        group.participants.map((participant) => participant.modId),
-      ),
+const conflictingModIds = computed(() => {
+  const order = conflictReport.value?.globalPriorityOrder;
+  if (order?.length) {
+    return new Set(order);
+  }
+  return new Set(
+    conflictGroups.value.flatMap((group) =>
+      group.participants.map((participant) => participant.modId),
     ),
-);
+  );
+});
 const conflictPartnerNames = computed<Record<string, string[]>>(() => {
   const partnersByModId: Record<string, string[]> = {};
+  const entries = conflictReport.value?.conflictFileEntries;
+
+  if (entries?.length) {
+    // 优先基于精确的冲突文件列表汇总直接对手，避免连通分量把无关 MOD 误标为冲突对手。
+    for (const entry of entries) {
+      for (const modId of entry.participantModIds) {
+        const partners = (partnersByModId[modId] ??= []);
+        for (const otherId of entry.participantModIds) {
+          if (otherId !== modId) {
+            const otherName = installedModName(otherId);
+            if (!partners.includes(otherName)) {
+              partners.push(otherName);
+            }
+          }
+        }
+      }
+    }
+    return partnersByModId;
+  }
 
   for (const group of conflictGroups.value) {
     const enabledParticipants = group.participants.filter((participant) => participant.enabled);
@@ -788,11 +802,6 @@ const conflictPartnerNames = computed<Record<string, string[]>>(() => {
 
   return partnersByModId;
 });
-const selectedConflictGroup = computed(() =>
-  conflictGroups.value.find(
-    (group) => group.groupId === selectedConflictGroupId.value,
-  ),
-);
 const selectedRemapGroup = computed(() =>
   remapDetails.value?.groups.find((group) => group.groupKey === selectedRemapGroupKey.value),
 );
@@ -875,31 +884,6 @@ const visibleRemapWarnings = computed(() =>
   [...new Set([...(remapDetails.value?.warnings ?? []), ...remapSaveWarnings.value])],
 );
 
-function modelReplacementTitle(replacement: ModelReplacement) {
-  if (replacement.modelKind === "weapon") {
-    const modelPart = replacement.modelPart === "accessory" ? "附件模型" : "主模型";
-    return `武器 · ${replacement.subKind} · ${modelPart}`;
-  }
-
-  if (replacement.modelKind === "armor") {
-    if (replacement.modelPart === "set") {
-      return "防具套装";
-    }
-
-    return `防具 · ${replacement.subKind}`;
-  }
-
-  if (replacement.modelKind === "palicoWeapon") {
-    return "随从武器";
-  }
-
-  if (replacement.modelKind === "palicoArmor") {
-    return `随从防具 · ${replacement.subKind}`;
-  }
-
-  return replacement.subKind;
-}
-
 function modelKindLabel(modelKind: string) {
   const labels: Record<string, string> = {
     weapon: "武器",
@@ -942,22 +926,6 @@ function summarizeModReplacements(mod: InstalledModSummary) {
     : visibleSummaries.join("；");
 }
 
-function summarizeSharedModelTarget(target: {
-  modelKind: string;
-  subKind: string;
-  modelId: string;
-  displayNames: string[];
-}) {
-  if (target.modelKind === "armor" && target.subKind.includes("防具套装")) {
-    return `防具 · ${armorSetTargetLabel(target)}`;
-  }
-
-  const name = target.displayNames[0]
-    ? localizedGameText(target.displayNames[0])
-    : target.modelId;
-  return `${modelKindLabel(target.modelKind)} · ${target.subKind} · ${name}`;
-}
-
 function summarizeModelNames(replacement: ModelReplacement) {
   if (replacement.modelKind === "armor" && replacement.modelPart === "set") {
     return armorSetTargetLabel(replacement);
@@ -981,39 +949,6 @@ function summarizeModelNames(replacement: ModelReplacement) {
 
 function armorSetTargetLabel(target: { displayNames: string[]; modelId: string }) {
   return armorTargetDisplayLabel(target.displayNames, target.modelId, localizedGameText);
-}
-
-function summarizeModelAssociations(replacement: ModelReplacement) {
-  const armorNames = replacement.associations
-    .filter((association) => association.modelKind === "armor")
-    .map((association) =>
-      association.displayNames[0]
-        ? localizedGameText(association.displayNames[0])
-        : association.modelId,
-    );
-  return armorNames.length ? `关联防具：${armorNames.join("、")}` : "";
-}
-
-function summarizeGameIds(replacement: ModelReplacement) {
-  if (!replacement.gameIds.length) {
-    return "";
-  }
-
-  const visibleIds = replacement.gameIds.slice(0, 5);
-  const remainingCount = replacement.gameIds.length - visibleIds.length;
-  return remainingCount > 0
-    ? `游戏 ID ${visibleIds.join(", ")} 等 ${replacement.gameIds.length} 个`
-    : `游戏 ID ${visibleIds.join(", ")}`;
-}
-
-function summarizeAffectedParts(replacement: ModelReplacement) {
-  if (replacement.modelKind === "armor" && replacement.modelPart === "set") {
-    return "";
-  }
-
-  return replacement.affectedParts.length
-    ? `替换部位：${replacement.affectedParts.join("、")}`
-    : "";
 }
 
 async function loadAppInfo() {
@@ -1073,23 +1008,12 @@ async function loadModLibraryStatus() {
   isLoadingModLibrary.value = true;
 
   try {
-    modLibraryStatus.value = await getModLibraryStatus();
+    await getModLibraryStatus();
     modLibraryError.value = "";
   } catch (error) {
     modLibraryError.value = userFacingError(error);
   } finally {
     isLoadingModLibrary.value = false;
-  }
-}
-
-function syncSelectedConflictGroup() {
-  const groups = conflictGroups.value;
-  if (!groups.length) {
-    selectedConflictGroupId.value = "";
-    return;
-  }
-  if (!groups.some((group) => group.groupId === selectedConflictGroupId.value)) {
-    selectedConflictGroupId.value = groups[0].groupId;
   }
 }
 
@@ -1105,7 +1029,6 @@ async function refreshModViews() {
     modLibraryError.value = "";
     categoryError.value = "";
     syncCategoryFilter();
-    syncSelectedConflictGroup();
   } catch (error) {
     modLibraryError.value = userFacingError(error);
   } finally {
@@ -1139,7 +1062,6 @@ async function loadModViewsFromSnapshot(options?: { preserveModOrder?: boolean }
     modLibraryError.value = "";
     categoryError.value = "";
     syncCategoryFilter();
-    syncSelectedConflictGroup();
   } catch (error) {
     modLibraryError.value = userFacingError(error);
   } finally {
@@ -1519,9 +1441,8 @@ async function applyCurrentSortAsManualOrder() {
 }
 
 function openConflictManager() {
-  syncSelectedConflictGroup();
-
   conflictActionError.value = "";
+  conflictActionMessage.value = "";
   activeView.value = "conflicts";
 }
 
@@ -1550,11 +1471,6 @@ async function launchGame() {
       isLaunchingGame.value = false;
     }, 800);
   }
-}
-
-function selectConflict(groupId: string) {
-  selectedConflictGroupId.value = groupId;
-  conflictActionError.value = "";
 }
 
 async function runGameAction(action: () => Promise<GameDirectoryStatus>) {
@@ -1665,6 +1581,7 @@ function batchArchiveStatusLabel(status: BatchArchiveImportStatus) {
     importing: "正在导入",
     needsRename: "等待重命名",
     needsCandidate: "等待选择分支",
+    needsConfirmation: "等待确认文件",
     imported: "已导入",
     failed: "导入失败",
     skipped: "已跳过",
@@ -1706,15 +1623,67 @@ function clearCandidateImportState() {
   selectedCandidateRootPaths.value = [];
   candidateBranchNames.value = {};
   candidateGroupName.value = "";
+  selectedExtraSourcePaths.value = [];
+  pendingImportOriginalSourcePath.value = null;
+}
+
+/** 按后端建议初始化额外文件勾选状态（如加载器根目录文件默认勾选，说明/杂项默认不勾选）。 */
+function syncExtraFilesSelection(preview: ModImportPreview | null) {
+  selectedExtraSourcePaths.value = (preview?.extraFiles ?? [])
+    .filter((file) => file.defaultSelected)
+    .map((file) => file.sourcePath);
+}
+
+function extraFileCategoryLabel(category: string) {
+  if (category === "gameRootLoader") return "加载器 / 根目录";
+  if (category === "unknownExtra") return "外层文件";
+  if (category === "nonGameExtra") return "非游戏杂项";
+  return "额外文件";
+}
+
+function selectAllExtraFiles() {
+  selectedExtraSourcePaths.value = (importPreview.value?.extraFiles ?? []).map(
+    (file) => file.sourcePath,
+  );
+}
+
+function selectRecommendedExtraFiles() {
+  syncExtraFilesSelection(importPreview.value);
+}
+
+function clearExtraFilesSelection() {
+  selectedExtraSourcePaths.value = [];
+}
+
+async function revealExtraFilesConfirmation(preview: ModImportPreview | null) {
+  if (!preview?.requiresExtraFilesConfirmation && !preview?.requiresGameRootConfirmation) {
+    return;
+  }
+  activeView.value = "import";
+  await nextTick();
+  extraFilesConfirmationSection.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+  extraFilesConfirmationSection.value?.focus({ preventScroll: true });
 }
 
 async function finishBatchArchiveImport() {
   const items = batchArchiveImportItems.value;
+  const importedCount = items.filter((item) => item.status === "imported").length;
+  const failedCount = items.filter((item) => item.status === "failed").length;
   activeBatchArchiveImportIndex.value = null;
   isBatchArchiveImporting.value = false;
-  batchArchiveImportSummary.value = batchArchiveSummary(items);
+  const summary = batchArchiveSummary(items);
+  batchArchiveImportSummary.value = summary;
   await loadModLibraryStatus();
   await loadModViewsFromSnapshot();
+  if (importedCount > 0 && failedCount === 0) {
+    batchOperationSummary.value = summary;
+    batchArchiveImportItems.value = [];
+    archivePath.value = "";
+    activeView.value = "library";
+  } else if (failedCount > 0) {
+    // 存在失败项时停留在导入页展示明细，便于排查具体失败原因。
+    activeView.value = "import";
+  }
 }
 
 async function importBatchArchive(index: number, preferredName: string | null = null) {
@@ -1731,7 +1700,6 @@ async function importBatchArchive(index: number, preferredName: string | null = 
 
   try {
     const outcome = await installModFromArchive(item.path, false, preferredName);
-    installResult.value = outcome.installResult;
     archiveError.value = "";
 
     if (outcome.installResult?.alreadyInstalled && !preferredName) {
@@ -1749,6 +1717,19 @@ async function importBatchArchive(index: number, preferredName: string | null = 
       candidateOriginalSourcePath.value = outcome.originalArchivePath;
       prepareCandidateSelection(outcome.preview, outcome.originalArchivePath);
       await revealCandidateSelection(outcome.preview);
+      return true;
+    }
+
+    if (outcome.status === "needsConfirmation" && outcome.preview) {
+      item.status = "needsConfirmation";
+      item.message = outcome.preview.requiresGameRootConfirmation
+        ? "未识别到 nativePC 结构，等待确认游戏根目录导入。"
+        : `检测到 ${outcome.preview.extraFiles.length} 个标准目录外文件，等待确认勾选。`;
+      importPath.value = outcome.sourcePath;
+      importPreview.value = outcome.preview;
+      pendingImportOriginalSourcePath.value = outcome.originalArchivePath;
+      syncExtraFilesSelection(outcome.preview);
+      await revealExtraFilesConfirmation(outcome.preview);
       return true;
     }
 
@@ -1801,7 +1782,10 @@ function beginBatchArchiveImport() {
   clearCandidateImportState();
   archiveError.value = "";
   isBatchArchiveImporting.value = true;
-  activeView.value = "import";
+  // 单个压缩包拖入无需先跳导入页（仅多包批量或需选择分支时才进入导入页）。
+  if (selectedPaths.length > 1) {
+    activeView.value = "import";
+  }
   void continueBatchArchiveImport();
 }
 
@@ -1817,17 +1801,37 @@ function skipActiveBatchArchiveCandidate() {
   void continueBatchArchiveImport();
 }
 
+function skipActiveBatchArchiveConfirmation() {
+  const item = activeBatchArchiveItem();
+  if (!item || item.status !== "needsConfirmation") {
+    return;
+  }
+  item.status = "skipped";
+  item.message = "已跳过：未确认额外文件或根目录导入。";
+  clearCandidateImportState();
+  importPath.value = "";
+  activeBatchArchiveImportIndex.value = null;
+  void continueBatchArchiveImport();
+}
+
 function prepareCandidateSelection(preview: ModImportPreview | null, originalSourcePath: string | null) {
   const candidates = preview?.candidates ?? [];
+  const baseName = importSourceDisplayName(originalSourcePath || preview?.sourcePath || "");
   selectedCandidateRootPaths.value = candidates.map((candidate) => candidate.rootPath);
   candidateBranchNames.value = Object.fromEntries(
-    candidates.map((candidate, index) => [
-      candidate.rootPath,
-      candidate.suggestedName || `分支 ${index + 1}`,
-    ]),
+    candidates.map((candidate, index) => {
+      const rawName = (candidate.suggestedName || "").trim();
+      const isRootNativePc = rawName === "主版本" || rawName.toLowerCase() === "nativepc";
+      const displayName = isRootNativePc
+        ? candidates.length > 1
+          ? `${baseName}（主版本）`
+          : baseName
+        : rawName || `分支 ${index + 1}`;
+      return [candidate.rootPath, displayName];
+    }),
   );
   candidateImportMode.value = candidates.length > 1 ? "branchGroup" : "standalone";
-  candidateGroupName.value = importSourceDisplayName(originalSourcePath || preview?.sourcePath || "");
+  candidateGroupName.value = baseName;
 }
 
 async function revealCandidateSelection(preview: ModImportPreview | null) {
@@ -1842,17 +1846,20 @@ async function revealCandidateSelection(preview: ModImportPreview | null) {
   candidateSelectionSection.value?.focus({ preventScroll: true });
 }
 
-async function previewImportPath(allowGameRoot = false) {
+async function previewImportPath(allowGameRoot = false, preserveOriginalSource = false) {
   isPreviewingImport.value = true;
 
   try {
-    installResult.value = null;
+    if (!preserveOriginalSource) {
+      pendingImportOriginalSourcePath.value = null;
+    }
     const preview = await previewModImport(importPath.value, allowGameRoot);
     importPreview.value = preview;
     candidateImportSourcePath.value = preview.status === "ambiguous" ? preview.sourcePath : "";
     candidateOriginalSourcePath.value =
       preview.status === "ambiguous" ? preview.originalSourcePath : null;
     prepareCandidateSelection(preview, preview.originalSourcePath);
+    syncExtraFilesSelection(preview);
     await revealCandidateSelection(preview);
     importError.value = "";
 
@@ -1864,7 +1871,7 @@ async function previewImportPath(allowGameRoot = false) {
       });
 
       if (shouldUseGameRoot) {
-        await previewImportPath(true);
+        await previewImportPath(true, preserveOriginalSource);
       }
     }
   } catch (error) {
@@ -1875,11 +1882,12 @@ async function previewImportPath(allowGameRoot = false) {
 }
 
 function runImportPreview() {
-  void previewImportPath(false);
+  void previewImportPath(false, false);
 }
 
 function confirmGameRootPreview() {
-  void previewImportPath(true);
+  // 来自压缩包解包暂存目录的二次确认必须保留原压缩包路径，以便命名与清理暂存目录。
+  void previewImportPath(true, pendingImportOriginalSourcePath.value !== null);
 }
 
 function requestDuplicateName(kind: DuplicateImportKind, existing: ModInstallResult) {
@@ -1943,18 +1951,50 @@ async function installPreviewedMod(preferredName: string | null = null) {
   }
 
   isInstallingMod.value = true;
+  const extraTotal = importPreview.value.extraFiles.length;
+  const includedExtras = extraTotal > 0 ? [...selectedExtraSourcePaths.value] : null;
+  const originalSource = pendingImportOriginalSourcePath.value;
+  const batchItem = activeBatchArchiveItem();
+  const isBatchConfirmation = batchItem?.status === "needsConfirmation";
 
   try {
     const allowGameRoot = importPreview.value.deployRoot === "gameRoot";
-    installResult.value = await installModFromFolder(importPath.value, allowGameRoot, preferredName);
-    if (installResult.value.alreadyInstalled && !preferredName) {
-      requestDuplicateName("folder", installResult.value);
+    const installed = await installModFromFolder(
+      importPath.value,
+      allowGameRoot,
+      preferredName,
+      includedExtras,
+      originalSource,
+    );
+    if (installed.alreadyInstalled && !preferredName) {
+      requestDuplicateName("folder", installed);
       return;
     }
     if (preferredName) closeDuplicateImportDialog(true);
+    const extraIncludedCount = includedExtras?.length ?? 0;
+    const extraSkippedCount = Math.max(0, extraTotal - extraIncludedCount);
+    const extraSummary =
+      extraTotal > 0
+        ? `，已包含 ${extraIncludedCount} 个额外文件${extraSkippedCount > 0 ? `，未导入 ${extraSkippedCount} 个` : ""}`
+        : "";
     importError.value = "";
+    importPreview.value = null;
+    importPath.value = "";
+    selectedExtraSourcePaths.value = [];
+    pendingImportOriginalSourcePath.value = null;
+
+    if (isBatchConfirmation && batchItem) {
+      batchItem.status = "imported";
+      batchItem.message = `已导入（共 ${installed.fileCount} 个文件${extraSummary}）。`;
+      activeBatchArchiveImportIndex.value = null;
+      void continueBatchArchiveImport();
+      return;
+    }
+
     await loadModLibraryStatus();
     await loadModViewsFromSnapshot();
+    batchOperationSummary.value = `已导入「${installed.name}」（共 ${installed.fileCount} 个文件${extraSummary}）。`;
+    activeView.value = "library";
   } catch (error) {
     importError.value = userFacingError(error);
   } finally {
@@ -1972,7 +2012,6 @@ async function installArchive(preferredName: string | null = null) {
   try {
     const outcome = await installModFromArchive(archivePath.value, false, preferredName);
     if (outcome.installResult?.alreadyInstalled && !preferredName) {
-      installResult.value = outcome.installResult;
       requestDuplicateName("archive", outcome.installResult);
       return;
     }
@@ -1990,16 +2029,30 @@ function submitArchiveImport() {
 }
 
 async function applyArchiveImportOutcome(outcome: ModArchiveImportOutcome) {
-  installResult.value = outcome.installResult;
   archiveError.value = "";
   importPreview.value = outcome.preview;
   candidateImportSourcePath.value = outcome.status === "ambiguous" ? outcome.sourcePath : "";
   candidateOriginalSourcePath.value =
     outcome.status === "ambiguous" ? outcome.originalArchivePath : null;
   prepareCandidateSelection(outcome.preview, outcome.originalArchivePath);
+  if (outcome.status === "needsConfirmation" && outcome.preview) {
+    importPath.value = outcome.sourcePath;
+    pendingImportOriginalSourcePath.value = outcome.originalArchivePath;
+    syncExtraFilesSelection(outcome.preview);
+    await revealExtraFilesConfirmation(outcome.preview);
+    return;
+  }
+  pendingImportOriginalSourcePath.value = null;
+  syncExtraFilesSelection(outcome.preview);
   await revealCandidateSelection(outcome.preview);
   await loadModLibraryStatus();
   await loadModViewsFromSnapshot();
+  if (outcome.status !== "ambiguous" && outcome.installResult) {
+    archivePath.value = "";
+    importPreview.value = null;
+    batchOperationSummary.value = `已导入「${outcome.installResult.name}」（共 ${outcome.installResult.fileCount} 个文件）。`;
+    activeView.value = "library";
+  }
 }
 
 async function installSelectedCandidate() {
@@ -2046,7 +2099,6 @@ async function installSelectedCandidate() {
       candidateImportMode.value === "branchGroup" ? candidateGroupName.value : null,
       candidateImportMode.value === "branchGroup",
     );
-    installResult.value = result.installResults[result.installResults.length - 1] ?? null;
     importError.value = "";
     archiveError.value = "";
     clearCandidateImportState();
@@ -2061,6 +2113,10 @@ async function installSelectedCandidate() {
     }
     await loadModViewsFromSnapshot();
     await loadModLibraryStatus();
+    if (!completedBatchCandidate) {
+      batchOperationSummary.value = `已导入 ${result.installResults.length} 个所选分支。`;
+      activeView.value = "library";
+    }
   } catch (error) {
     importError.value = userFacingError(error);
   } finally {
@@ -2218,6 +2274,10 @@ async function importSelectedLegacyBoxMods() {
     legacyBoxError.value = "";
     await loadModLibraryStatus();
     await loadModViewsFromSnapshot();
+    if (result.importedCount > 0 && result.failedCount === 0) {
+      batchOperationSummary.value = result.message;
+      activeView.value = "library";
+    }
   } catch (error) {
     legacyBoxError.value = userFacingError(error);
   } finally {
@@ -2279,9 +2339,17 @@ async function confirmDroppedImport() {
 
   try {
     importPath.value = droppedPath;
-    await previewImportPath(false);
-    if (importPreview.value?.status === "ready") {
+    await previewImportPath(false, false);
+    if (
+      importPreview.value?.status === "ready" &&
+      !importPreview.value.requiresExtraFilesConfirmation
+    ) {
       await installPreviewedMod();
+    } else if (
+      importPreview.value?.requiresExtraFilesConfirmation ||
+      importPreview.value?.requiresGameRootConfirmation
+    ) {
+      await revealExtraFilesConfirmation(importPreview.value);
     }
   } catch (error) {
     dragError.value = userFacingError(error);
@@ -2704,84 +2772,37 @@ async function restoreAllInstalledMods() {
   }
 }
 
-async function moveSelectedConflictParticipant(
-  modId: string,
-  direction: "up" | "down",
-) {
-  if (!selectedConflictGroupId.value) {
-    return;
-  }
-
-  activeModAction.value = modId;
-
-  try {
-    const currentGroup = selectedConflictGroup.value;
-    if (!currentGroup) {
-      return;
-    }
-    const result = await moveConflictParticipant(
-      selectedConflictGroupId.value,
-      modId,
-      direction,
-      currentGroup.participants.map((participant) => participant.modId),
-    );
-    const participantsById = new Map(
-      currentGroup.participants.map((participant) => [participant.modId, participant]),
-    );
-    const reorderedParticipants = result.participantOrder.flatMap((participantId, index) => {
-      const participant = participantsById.get(participantId);
-      return participant ? [{ ...participant, order: index + 1 }] : [];
-    });
-    if (conflictReport.value && reorderedParticipants.length === currentGroup.participants.length) {
-      conflictReport.value = {
-        ...conflictReport.value,
-        groups: conflictReport.value.groups.map((group) =>
-          group.groupId === currentGroup.groupId
-            ? { ...group, participants: reorderedParticipants }
-            : group,
-        ),
-      };
-    }
-    conflictActionError.value = "";
-  } catch (error) {
-    conflictActionError.value = userFacingError(error);
-  } finally {
-    activeModAction.value = "";
-  }
-}
-
-async function applySelectedConflictOrder() {
-  if (!selectedConflictGroupId.value) {
+/** 保存并增量应用全局冲突 MOD 优先级（仅覆写实际发生胜出者变化的文件）。 */
+async function applyGlobalConflictPriority(modOrder: string[]) {
+  if (!modOrder.length || isApplyingConflict.value) {
     return;
   }
 
   isApplyingConflict.value = true;
+  conflictActionError.value = "";
+  conflictActionMessage.value = "";
 
   try {
-    const plan = await previewApplyConflictOrder(selectedConflictGroupId.value);
-    conflictActionError.value = "";
-
-    if (plan.applicableFileCount === 0) {
-      return;
+    const plan = await previewApplyGlobalConflictOrder(modOrder);
+    if (plan.requiresOverwriteConfirmation || plan.changedFileCount > 0) {
+      const shouldApply = await requestConfirmation({
+        title: "确认应用全局冲突优先级",
+        message: plan.requiresOverwriteConfirmation
+          ? `检测到游戏目录中存在未由 Acumod 记录的同名文件，继续将覆写 ${plan.changedFileCount} 个冲突文件。`
+          : `将保存新的全局优先级，并增量更新 ${plan.changedFileCount} / ${plan.conflictFileCount} 个冲突文件。`,
+        confirmLabel: "应用优先级",
+      });
+      if (!shouldApply) {
+        return;
+      }
     }
 
-    const shouldApply = await requestConfirmation({
-      title: "确认应用冲突优先级",
-      message: plan.requiresOverwriteConfirmation
-        ? "目标文件不是 Acumod 已记录的文件，将被覆盖。"
-        : `应用当前优先级，并更新 ${plan.applicableFileCount} 个冲突文件。`,
-      confirmLabel: "应用优先级",
-    });
-
-    if (!shouldApply) {
-      return;
-    }
-
-    await applyConflictOrder(
-      selectedConflictGroupId.value,
+    const result = await applyGlobalConflictOrder(
+      modOrder,
       plan.requiresOverwriteConfirmation,
     );
-    await loadModViewsFromSnapshot();
+    await loadModViewsFromSnapshot({ preserveModOrder: true });
+    conflictActionMessage.value = result.message;
   } catch (error) {
     conflictActionError.value = userFacingError(error);
   } finally {
@@ -3204,7 +3225,7 @@ onBeforeUnmount(() => {
     <main class="app-shell">
     <AppSidebar
       :active-view="activeView"
-      :conflict-count="conflictGroups.length"
+      :conflict-count="conflictingModIds.size"
       :mod-count="installedMods.length"
       :enabled-mod-count="enabledModCount"
       :is-launching-game="isLaunchingGame"
@@ -3428,7 +3449,7 @@ onBeforeUnmount(() => {
             <p class="hint">
               {{
                 batchArchiveImportSummary ||
-                (isBatchArchiveImporting ? "正在按顺序导入；遇到同名或多分支压缩包会暂停等待处理。" : "最近一次批量导入结果")
+                (isBatchArchiveImporting ? "正在按顺序导入；遇到同名、多分支或含额外文件的压缩包会暂停等待处理。" : "最近一次批量导入结果")
               }}
             </p>
           </div>
@@ -3443,6 +3464,214 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </section>
+
+      <div
+        v-if="importPreview?.requiresGameRootConfirmation"
+        ref="extraFilesConfirmationSection"
+        class="notice warning-notice"
+        tabindex="-1"
+      >
+        <p>此 MOD 没有可识别的 nativePC 结构，请确认它是否应安装到游戏根目录。</p>
+        <div class="section-actions">
+          <button
+            v-if="activeBatchArchiveItem()?.status === 'needsConfirmation'"
+            type="button"
+            class="secondary-button"
+            :disabled="isPreviewingImport"
+            @click="skipActiveBatchArchiveConfirmation"
+          >
+            跳过此压缩包
+          </button>
+          <button type="button" :disabled="isPreviewingImport" @click="confirmGameRootPreview">
+            按游戏根目录识别
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-if="importPreview?.extraFiles.length"
+        ref="extraFilesConfirmationSection"
+        class="preview-block extra-files-section"
+        tabindex="-1"
+      >
+        <div class="section-title-row">
+          <div>
+            <h3>确认额外 / 外层文件（{{ selectedExtraSourcePaths.length }} / {{ importPreview.extraFiles.length }}）</h3>
+            <p class="hint">
+              以下文件位于标准 MOD 目录之外或属于非游戏附带文件。Acumod 不会自动静默丢弃任何文件，请按需勾选是否一并导入：
+            </p>
+          </div>
+          <div class="candidate-selection-actions">
+            <button type="button" class="text-button" @click="selectRecommendedExtraFiles">
+              仅选推荐
+            </button>
+            <button type="button" class="text-button" @click="selectAllExtraFiles">
+              全选
+            </button>
+            <button type="button" class="text-button" @click="clearExtraFilesSelection">
+              全不选
+            </button>
+          </div>
+        </div>
+        <ul class="extra-files-list">
+          <li v-for="file in importPreview.extraFiles" :key="file.sourcePath">
+            <label class="extra-file-choice">
+              <input
+                v-model="selectedExtraSourcePaths"
+                type="checkbox"
+                :value="file.sourcePath"
+              />
+              <span class="extra-file-body">
+                <span class="extra-file-top">
+                  <strong>{{ file.sourceRelativePath }}</strong>
+                  <span class="extra-file-category" :class="`cat-${file.category}`">
+                    {{ extraFileCategoryLabel(file.category) }}
+                  </span>
+                </span>
+                <small class="extra-file-target">
+                  目标位置：{{ file.deployRelativePath }}
+                </small>
+                <small class="extra-file-reason">{{ file.reason }}</small>
+              </span>
+            </label>
+          </li>
+        </ul>
+      </div>
+
+      <div
+        v-if="importPreview?.status === 'ready'"
+        class="notice"
+        :class="importPreview.requiresExtraFilesConfirmation ? 'warning-notice' : 'success-notice'"
+      >
+        <p>
+          已识别 {{ importPreview.fileCount }} 个标准文件（{{ deployRootLabel(importPreview.deployRoot) }}）<template
+            v-if="importPreview.extraFiles.length"
+          >，另已勾选 {{ selectedExtraSourcePaths.length }} / {{ importPreview.extraFiles.length }} 个额外文件（未勾选的 {{
+              importPreview.extraFiles.length - selectedExtraSourcePaths.length
+            }} 个将不导入）</template>；导入仅复制到本地 MOD 库，不会立即写入游戏目录。
+        </p>
+        <div class="section-actions">
+          <button
+            v-if="activeBatchArchiveItem()?.status === 'needsConfirmation'"
+            type="button"
+            class="secondary-button"
+            :disabled="isInstallingMod"
+            @click="skipActiveBatchArchiveConfirmation"
+          >
+            跳过此压缩包
+          </button>
+          <button type="button" :disabled="isInstallingMod" @click="submitPreviewedMod">
+            {{
+              isInstallingMod
+                ? "导入中"
+                : importPreview.extraFiles.length
+                  ? "确认并导入到 MOD 库"
+                  : "导入到 MOD 库"
+            }}
+          </button>
+        </div>
+      </div>
+
+      <p v-if="modLibraryError" class="error">{{ modLibraryError }}</p>
+      <p v-if="importError" class="error">{{ importError }}</p>
+      <p v-if="archiveError" class="error">{{ archiveError }}</p>
+
+      <div
+        v-if="importPreview?.candidates.length"
+        ref="candidateSelectionSection"
+        class="preview-block candidate-selection-section"
+        tabindex="-1"
+      >
+        <div class="section-title-row">
+          <h3>选择 MOD 分支</h3>
+          <div class="section-actions">
+            <button
+              v-if="activeBatchArchiveItem()?.status === 'needsCandidate'"
+              type="button"
+              class="secondary-button"
+              :disabled="isInstallingMod"
+              @click="skipActiveBatchArchiveCandidate"
+            >
+              跳过此压缩包
+            </button>
+            <button
+              type="button"
+              class="secondary-button"
+              :disabled="isInstallingMod || !selectedCandidateRootPaths.length"
+              @click="installSelectedCandidate"
+            >
+              {{ isInstallingMod ? "导入中" : `导入所选 ${selectedCandidateRootPaths.length} 个分支` }}
+            </button>
+          </div>
+        </div>
+        <div class="candidate-import-options">
+          <div class="candidate-mode-control" role="radiogroup" aria-label="分支导入方式">
+            <label>
+              <input v-model="candidateImportMode" type="radio" value="branchGroup" />
+              <span>作为分支组导入</span>
+            </label>
+            <label>
+              <input v-model="candidateImportMode" type="radio" value="standalone" />
+              <span>作为独立 MOD 导入</span>
+            </label>
+          </div>
+          <label v-if="candidateImportMode === 'branchGroup' && selectedCandidateRootPaths.length > 1" class="group-name-field">
+            <span>分支组名称</span>
+            <input v-model="candidateGroupName" maxlength="120" />
+          </label>
+          <div class="candidate-selection-actions">
+            <button
+              type="button"
+              class="text-button"
+              @click="selectedCandidateRootPaths = importPreview.candidates.map((candidate) => candidate.rootPath)"
+            >
+              全选
+            </button>
+            <button type="button" class="text-button" @click="selectedCandidateRootPaths = []">清空</button>
+          </div>
+        </div>
+        <ul class="candidate-list">
+          <li v-for="candidate in importPreview.candidates" :key="candidate.rootPath">
+            <label class="candidate-choice">
+              <input
+                v-model="selectedCandidateRootPaths"
+                type="checkbox"
+                :value="candidate.rootPath"
+              />
+              <span>
+                <strong>{{ candidate.relativePath || candidate.rootPath }}</strong>
+                <small>
+                  {{ candidate.fileCount }} 个文件 / {{ deployRootLabel(candidate.deployRoot) }}
+                  <template v-if="candidate.requiresGameRootConfirmation"> / 需确认游戏根目录</template>
+                </small>
+              </span>
+            </label>
+            <label class="branch-name-field">
+              <span>分支名称</span>
+              <input v-model="candidateBranchNames[candidate.rootPath]" maxlength="120" />
+            </label>
+          </li>
+        </ul>
+      </div>
+
+      <details v-if="previewedFiles.length" class="preview-block">
+        <summary>查看将导入的文件（显示前 {{ previewedFiles.length }} / 共 {{ importPreview?.fileCount ?? previewedFiles.length }} 个）</summary>
+        <ul class="file-preview">
+          <li v-for="file in previewedFiles" :key="file.sourcePath">
+            <span>{{ file.sourceRelativePath }}</span>
+            <strong>{{ file.deployRelativePath }}</strong>
+          </li>
+        </ul>
+      </details>
+
+      <div v-if="importPreview?.warnings.length" class="preview-block">
+        <h3>警告</h3>
+        <ul class="compact-list">
+          <li v-for="warning in importPreview.warnings" :key="warning">
+            <span>{{ warning }}</span>
+          </li>
+        </ul>
+      </div>
 
       <section class="legacy-box-import">
         <div class="section-title-row">
@@ -3651,232 +3880,6 @@ onBeforeUnmount(() => {
           </ul>
         </div>
       </section>
-
-      <div
-        v-if="importPreview?.requiresGameRootConfirmation"
-        class="notice warning-notice"
-      >
-        <p>此 MOD 没有可识别的 nativePC 结构，请确认它是否应安装到游戏根目录。</p>
-        <button type="button" :disabled="isPreviewingImport" @click="confirmGameRootPreview">
-          按游戏根目录识别
-        </button>
-      </div>
-
-      <div v-if="importPreview?.status === 'ready'" class="notice success-notice">
-        <p>识别完成，可以导入 Acumod 本地 MOD 库；此时不会写入 MHW 游戏目录。</p>
-        <button type="button" :disabled="isInstallingMod" @click="submitPreviewedMod">
-          {{ isInstallingMod ? "导入中" : "导入到 MOD 库" }}
-        </button>
-      </div>
-
-      <p v-if="modLibraryError" class="error">{{ modLibraryError }}</p>
-      <p v-if="importError" class="error">{{ importError }}</p>
-      <p v-if="archiveError" class="error">{{ archiveError }}</p>
-
-      <dl v-if="modLibraryStatus" class="facts">
-        <div>
-          <dt>软件数据</dt>
-          <dd>{{ modLibraryStatus.softwareDataPath }}</dd>
-        </div>
-        <div>
-          <dt>MOD 库</dt>
-          <dd>{{ modLibraryStatus.modsPath }}</dd>
-        </div>
-        <div>
-          <dt>已安装</dt>
-          <dd>{{ modLibraryStatus.installedPath }}</dd>
-        </div>
-        <div>
-          <dt>导入暂存</dt>
-          <dd>{{ modLibraryStatus.importStagingPath }}</dd>
-        </div>
-      </dl>
-
-      <dl v-if="importPreview" class="facts">
-        <div>
-          <dt>识别方式</dt>
-          <dd>{{ detectionMethodLabel(importPreview.detectionMethod) }}</dd>
-        </div>
-        <div>
-          <dt>部署根</dt>
-          <dd>{{ deployRootLabel(importPreview.deployRoot) }}</dd>
-        </div>
-        <div>
-          <dt>内容根</dt>
-          <dd>{{ importPreview.contentRootPath ?? "未识别" }}</dd>
-        </div>
-        <div>
-          <dt>文件数</dt>
-          <dd>{{ importPreview.fileCount }}</dd>
-        </div>
-      </dl>
-
-      <dl v-if="installResult" class="facts">
-        <div>
-          <dt>导入结果</dt>
-          <dd>{{ installResult.alreadyInstalled ? "MOD 已存在，未重复导入。" : "MOD 已导入本地库。" }}</dd>
-        </div>
-        <div>
-          <dt>状态</dt>
-          <dd>{{ installResult.alreadyInstalled ? "已导入，未重复安装" : "安装完成" }}</dd>
-        </div>
-        <div>
-          <dt>MOD ID</dt>
-          <dd>{{ installResult.modId }}</dd>
-        </div>
-        <div>
-          <dt>名称</dt>
-          <dd>{{ installResult.name }}</dd>
-        </div>
-        <div>
-          <dt>库内目录</dt>
-          <dd>{{ installResult.modPath }}</dd>
-        </div>
-        <div>
-          <dt>内容目录</dt>
-          <dd>{{ installResult.contentPath }}</dd>
-        </div>
-        <div>
-          <dt>清单文件</dt>
-          <dd>{{ installResult.manifestPath }}</dd>
-        </div>
-        <div>
-          <dt>文件数</dt>
-          <dd>{{ installResult.fileCount }}</dd>
-        </div>
-      </dl>
-
-      <div v-if="installResult?.modelReplacements.length" class="preview-block">
-        <h3>游戏内替换目标</h3>
-        <ul class="model-replacement-list">
-          <li
-            v-for="replacement in installResult.modelReplacements"
-            :key="`${replacement.modelKind}-${replacement.subKind}-${replacement.modelPart}-${replacement.modelId}`"
-          >
-            <strong>{{ modelReplacementTitle(replacement) }}</strong>
-            <span>{{ summarizeModelNames(replacement) }}</span>
-            <small>
-              {{ replacement.modelId }}
-              <template v-if="summarizeGameIds(replacement)">
-                · {{ summarizeGameIds(replacement) }}
-              </template>
-              <template v-if="summarizeAffectedParts(replacement)">
-                · {{ summarizeAffectedParts(replacement) }}
-              </template>
-            </small>
-            <small v-if="summarizeModelAssociations(replacement)">
-              {{ summarizeModelAssociations(replacement) }}
-            </small>
-          </li>
-        </ul>
-      </div>
-
-      <div
-        v-if="importPreview?.candidates.length"
-        ref="candidateSelectionSection"
-        class="preview-block candidate-selection-section"
-        tabindex="-1"
-      >
-        <div class="section-title-row">
-          <h3>选择 MOD 分支</h3>
-          <div class="section-actions">
-            <button
-              v-if="activeBatchArchiveItem()?.status === 'needsCandidate'"
-              type="button"
-              class="secondary-button"
-              :disabled="isInstallingMod"
-              @click="skipActiveBatchArchiveCandidate"
-            >
-              跳过此压缩包
-            </button>
-            <button
-              type="button"
-              class="secondary-button"
-              :disabled="isInstallingMod || !selectedCandidateRootPaths.length"
-              @click="installSelectedCandidate"
-            >
-              {{ isInstallingMod ? "导入中" : `导入所选 ${selectedCandidateRootPaths.length} 个分支` }}
-            </button>
-          </div>
-        </div>
-        <div class="candidate-import-options">
-          <div class="candidate-mode-control" role="radiogroup" aria-label="分支导入方式">
-            <label>
-              <input v-model="candidateImportMode" type="radio" value="branchGroup" />
-              <span>作为分支组导入</span>
-            </label>
-            <label>
-              <input v-model="candidateImportMode" type="radio" value="standalone" />
-              <span>作为独立 MOD 导入</span>
-            </label>
-          </div>
-          <label v-if="candidateImportMode === 'branchGroup' && selectedCandidateRootPaths.length > 1" class="group-name-field">
-            <span>分支组名称</span>
-            <input v-model="candidateGroupName" maxlength="120" />
-          </label>
-          <div class="candidate-selection-actions">
-            <button
-              type="button"
-              class="text-button"
-              @click="selectedCandidateRootPaths = importPreview.candidates.map((candidate) => candidate.rootPath)"
-            >
-              全选
-            </button>
-            <button type="button" class="text-button" @click="selectedCandidateRootPaths = []">清空</button>
-          </div>
-        </div>
-        <ul class="candidate-list">
-          <li v-for="candidate in importPreview.candidates" :key="candidate.rootPath">
-            <label class="candidate-choice">
-              <input
-                v-model="selectedCandidateRootPaths"
-                type="checkbox"
-                :value="candidate.rootPath"
-              />
-              <span>
-                <strong>{{ candidate.relativePath || candidate.rootPath }}</strong>
-                <small>
-                  {{ candidate.fileCount }} 个文件 / {{ deployRootLabel(candidate.deployRoot) }}
-                  <template v-if="candidate.requiresGameRootConfirmation"> / 需确认游戏根目录</template>
-                </small>
-              </span>
-            </label>
-            <label class="branch-name-field">
-              <span>分支名称</span>
-              <input v-model="candidateBranchNames[candidate.rootPath]" maxlength="120" />
-            </label>
-          </li>
-        </ul>
-      </div>
-
-      <div v-if="previewedFiles.length" class="preview-block">
-        <h3>将导入的文件</h3>
-        <ul class="file-preview">
-          <li v-for="file in previewedFiles" :key="file.sourcePath">
-            <span>{{ file.sourceRelativePath }}</span>
-            <strong>{{ file.deployRelativePath }}</strong>
-          </li>
-        </ul>
-      </div>
-
-      <div v-if="installedFiles.length" class="preview-block">
-        <h3>库内文件</h3>
-        <ul class="file-preview">
-          <li v-for="file in installedFiles" :key="file.libraryRelativePath">
-            <span>{{ file.deployRelativePath }}</span>
-            <strong>{{ file.libraryRelativePath }}</strong>
-          </li>
-        </ul>
-      </div>
-
-      <div v-if="importPreview?.warnings.length" class="preview-block">
-        <h3>警告</h3>
-        <ul class="compact-list">
-          <li v-for="warning in importPreview.warnings" :key="warning">
-            <span>{{ warning }}</span>
-          </li>
-        </ul>
-      </div>
           </section>
         </div>
 
@@ -3978,97 +3981,18 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-show="activeView === 'conflicts'" class="workspace-page conflict-workspace">
-    <section class="conflict-layout">
-      <aside class="conflict-sidebar">
-        <div class="conflict-sidebar-heading">
-          <h2>冲突组</h2>
-          <span>{{ conflictGroups.length }}</span>
-        </div>
-        <p class="hint">互相冲突的 MOD 组成一组；彼此无关的冲突会分开显示。</p>
-        <ul class="conflict-group-list">
-          <li v-for="group in conflictGroups" :key="group.groupId">
-            <button
-              type="button"
-              class="conflict-group-button"
-              :class="{ selected: selectedConflictGroupId === group.groupId }"
-              @click="selectConflict(group.groupId)"
-            >
-              <strong>{{ group.participants.map((participant) => installedModName(participant.modId)).join(" / ") }}</strong>
-              <span>{{ group.participantCount }} 个 MOD / {{ group.conflictFileCount }} 个冲突文件</span>
-            </button>
-          </li>
-        </ul>
-      </aside>
-
-      <section class="conflict-detail">
-        <template v-if="selectedConflictGroup">
-          <div class="panel-heading">
-            <div>
-              <h2>{{ selectedConflictGroup.participants.map((participant) => installedModName(participant.modId)).join(" / ") }}</h2>
-              <p>从上到下为优先级；最上方且包含该文件的已启用 MOD 最后覆盖并生效。</p>
-            </div>
-            <button
-              type="button"
-              :disabled="isApplyingConflict || selectedConflictGroup.enabledParticipantCount === 0"
-              @click="applySelectedConflictOrder"
-            >
-              {{ isApplyingConflict ? "应用中" : "应用优先级" }}
-            </button>
-          </div>
-
-          <div v-if="selectedConflictGroup.sharedModelTargets.length" class="shared-model-targets">
-            <strong>共同替换目标</strong>
-            <span
-              v-for="target in selectedConflictGroup.sharedModelTargets"
-              :key="`${target.modelKind}-${target.modelId}`"
-            >
-              {{ summarizeSharedModelTarget(target) }}
-            </span>
-          </div>
-
-          <details class="conflict-file-details">
-            <summary>冲突文件（{{ selectedConflictGroup.conflictFiles.length }}）</summary>
-            <ul>
-              <li v-for="file in selectedConflictGroup.conflictFiles" :key="file">{{ file }}</li>
-            </ul>
-          </details>
-
-          <ol class="conflict-order-list">
-            <li v-for="(participant, index) in selectedConflictGroup.participants" :key="participant.modId">
-              <span class="conflict-order-number">{{ participant.order }}</span>
-              <div>
-                <strong>{{ installedModName(participant.modId) }}</strong>
-                <span>{{ participant.enabled ? "已启用" : "未启用" }}</span>
-              </div>
-              <div class="section-actions">
-                <button
-                  type="button"
-                  class="secondary-button"
-                  :disabled="!!activeModAction || index === 0"
-                  @click="moveSelectedConflictParticipant(participant.modId, 'up')"
-                >
-                  上移
-                </button>
-                <button
-                  type="button"
-                  class="secondary-button"
-                  :disabled="!!activeModAction || index + 1 === selectedConflictGroup.participants.length"
-                  @click="moveSelectedConflictParticipant(participant.modId, 'down')"
-                >
-                  下移
-                </button>
-              </div>
-            </li>
-          </ol>
-
-          <p v-if="selectedConflictGroup.enabledParticipantCount === 0" class="error">
-            当前没有已启用的参与 MOD，无法应用这个冲突。
-          </p>
-          <p v-if="conflictActionError" class="error">{{ conflictActionError }}</p>
-        </template>
-        <p v-else class="hint">当前没有需要处理的 MOD 冲突组。</p>
-      </section>
-    </section>
+          <ConflictManagerView
+            :conflict-report="conflictReport"
+            :mods="installedMods"
+            :studio-covers="studioCovers"
+            :game-text-language="gameTextLanguage"
+            :is-applying="isApplyingConflict"
+            :busy-global="Boolean(activeModAction || activeBatchAction || isRefreshingModViews || isApplyingPreset)"
+            :error-message="conflictActionError"
+            :status-message="conflictActionMessage"
+            @apply-order="applyGlobalConflictPriority"
+            @manage-remap="openRemapManager"
+          />
         </div>
 
         <div v-show="activeView === 'appearance'" class="workspace-page appearance-workspace-page">
@@ -4149,7 +4073,7 @@ onBeforeUnmount(() => {
       </ul>
 
       <p v-if="remapDetails.enabled" class="hint remap-disabled-hint">
-        请先禁用此 MOD，再修改替换模型。
+        此 MOD 当前处于启用状态，保存后将自动清理旧槽位、更新改绑并重新启用到新槽位。
       </p>
 
       <template v-if="selectedRemapGroup">
@@ -4161,7 +4085,7 @@ onBeforeUnmount(() => {
             role="tab"
             :aria-selected="group.groupKey === selectedRemapGroupKey"
             :class="{ active: group.groupKey === selectedRemapGroupKey }"
-            :disabled="isApplyingRemap || remapDetails.enabled"
+            :disabled="isApplyingRemap"
             @click="selectRemapGroup(group.groupKey)"
           >
             {{ group.subKind }} · {{ remapGroupSourceLabel(group) }}
@@ -4174,7 +4098,7 @@ onBeforeUnmount(() => {
             <input
               v-model="remapTargetSearchQuery"
               type="search"
-              :disabled="isApplyingRemap || remapDetails.enabled"
+              :disabled="isApplyingRemap"
               placeholder="名称或模型 ID"
             />
             <small v-if="remapTargetSearchQuery">
@@ -4200,7 +4124,7 @@ onBeforeUnmount(() => {
                     title="上下位（初阶／进阶）"
                     :aria-selected="remapArmorRank === 'lowHighRank'"
                     :class="{ active: remapArmorRank === 'lowHighRank' }"
-                    :disabled="isApplyingRemap || remapDetails.enabled"
+                    :disabled="isApplyingRemap"
                     @click="remapArmorRank = 'lowHighRank'"
                   >
                     上下位
@@ -4211,7 +4135,7 @@ onBeforeUnmount(() => {
                     title="大师位（Master）"
                     :aria-selected="remapArmorRank === 'masterRank'"
                     :class="{ active: remapArmorRank === 'masterRank' }"
-                    :disabled="isApplyingRemap || remapDetails.enabled"
+                    :disabled="isApplyingRemap"
                     @click="remapArmorRank = 'masterRank'"
                   >
                     大师位
@@ -4224,7 +4148,7 @@ onBeforeUnmount(() => {
                   <input
                     v-model="showEnabledReplacedArmorTargets"
                     type="checkbox"
-                    :disabled="isApplyingRemap || remapDetails.enabled"
+                    :disabled="isApplyingRemap"
                   />
                   <span>显示已占用模型</span>
                 </label>
@@ -4233,7 +4157,7 @@ onBeforeUnmount(() => {
             <select
               id="remap-target-select"
               :value="selectedRemapTargetId"
-              :disabled="isApplyingRemap || remapDetails.enabled"
+              :disabled="isApplyingRemap"
               @change="updateRemapTarget"
             >
               <option value="">恢复默认</option>
@@ -4255,7 +4179,7 @@ onBeforeUnmount(() => {
             <span>飞翔爪编号</span>
             <input
               :value="manualSlingerTargetId"
-              :disabled="isApplyingRemap || remapDetails.enabled"
+              :disabled="isApplyingRemap"
               placeholder="例如 slg106_0000"
               @input="updateManualSlingerTarget"
             />
@@ -4266,8 +4190,16 @@ onBeforeUnmount(() => {
 
         <div class="section-actions">
           <button type="button" class="secondary-button" :disabled="isApplyingRemap" @click="closeRemapManager()">取消</button>
-          <button type="button" :disabled="isApplyingRemap || remapDetails.enabled" @click="applySelectedRemap">
-            {{ isApplyingRemap ? "保存中" : "保存修改" }}
+          <button type="button" :disabled="isApplyingRemap" @click="applySelectedRemap">
+            {{
+              isApplyingRemap
+                ? remapDetails.enabled
+                  ? "正在重新部署..."
+                  : "保存中"
+                : remapDetails.enabled
+                  ? "保存并重新启用"
+                  : "保存修改"
+            }}
           </button>
         </div>
       </template>
@@ -4758,7 +4690,7 @@ h3 {
   gap: 10px;
 }
 
-input,
+input:not([type="checkbox"]):not([type="radio"]),
 select {
   width: 100%;
   min-height: 42px;
@@ -4768,6 +4700,19 @@ select {
   color: #17211f;
   background: #fbfdfc;
   font: inherit;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-shrink: 0;
+  accent-color: #c96442;
 }
 
 button {
@@ -4961,13 +4906,104 @@ dd {
   margin-bottom: 12px;
 }
 
-.candidate-selection-section {
+.candidate-selection-section,
+.extra-files-section {
   scroll-margin-top: 84px;
   outline: none;
 }
 
-.candidate-selection-section:focus-visible {
-  box-shadow: 0 0 0 2px #8ebbaa;
+.candidate-selection-section:focus-visible,
+.extra-files-section:focus-visible {
+  box-shadow: 0 0 0 2px #d4b99d;
+}
+
+.extra-files-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.extra-files-list li {
+  border: 1px solid #e4ddd2;
+  border-radius: 8px;
+  background: #fbfaf7;
+}
+
+.extra-file-choice {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.extra-file-choice > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: #c96442;
+}
+
+.extra-file-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.extra-file-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.extra-file-top strong {
+  color: #2c2824;
+  font-size: 0.86rem;
+  word-break: break-all;
+}
+
+.extra-file-category {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  border: 1px solid #d7cfc3;
+  background: #f3efe8;
+  color: #5e554a;
+  white-space: nowrap;
+}
+
+.extra-file-category.cat-gameRootLoader {
+  border-color: #b8d8c9;
+  background: #edf7f0;
+  color: #227354;
+}
+
+.extra-file-category.cat-unknownExtra {
+  border-color: #ead5aa;
+  background: #fff8e8;
+  color: #8d621e;
+}
+
+.extra-file-target {
+  color: #6f665b;
+  font-size: 0.76rem;
+  word-break: break-all;
+}
+
+.extra-file-reason {
+  color: #534c44;
+  font-size: 0.78rem;
+  line-height: 1.4;
 }
 
 .candidate-mode-control,
@@ -5747,7 +5783,7 @@ dt,
   font-size: 0.78rem;
 }
 
-input,
+input:not([type="checkbox"]):not([type="radio"]),
 select {
   min-height: 34px;
   padding: 0 10px;
@@ -6192,7 +6228,8 @@ button.danger:hover:not(:disabled) {
 }
 
 .batch-archive-status.status-needsRename,
-.batch-archive-status.status-needsCandidate {
+.batch-archive-status.status-needsCandidate,
+.batch-archive-status.status-needsConfirmation {
   border-color: #ead5aa;
   color: #8d621e;
   background: #fff8e8;

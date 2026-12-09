@@ -47,7 +47,8 @@ const NESTED_ARCHIVE_MAX_COUNT: usize = 32;
 const MOD_CATEGORY_NAME_LIMIT: usize = 40;
 const COMMON_NATIVE_PC_CHILDREN: &[&str] = &[
     "weapon", "wp", "pl", "armor", "common", "npc", "em", "quest", "stage", "sound", "vfx",
-    "effect", "ui", "otomo", "charm", "mus", "plugins",
+    "effect", "ui", "otomo", "charm", "mus", "plugins", "hm", "stm", "event", "arc", "gui",
+    "shader",
 ];
 
 #[derive(Serialize)]
@@ -72,11 +73,30 @@ pub struct ModImportPreview {
     pub deploy_root: String,
     pub content_root_path: Option<String>,
     pub requires_game_root_confirmation: bool,
+    /// 是否存在位于内容根之外或疑似非游戏杂项的额外文件，需展示清单供用户确认勾选。
+    #[serde(default)]
+    pub requires_extra_files_confirmation: bool,
     pub message: String,
     pub file_count: usize,
     pub files: Vec<ModImportFilePreview>,
+    /// 位于标准内容根之外（如 AsteraLoader/SPL 根目录文件、说明文档、预览图或未知文件）的额外文件清单。
+    #[serde(default)]
+    pub extra_files: Vec<ModImportExtraFile>,
     pub candidates: Vec<ModImportCandidate>,
     pub warnings: Vec<String>,
+}
+
+/// 源包中位于标准内容根之外或疑似非游戏杂项的额外文件（绝不静默丢弃，交由用户确认勾选）。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModImportExtraFile {
+    pub source_path: String,
+    pub source_relative_path: String,
+    pub deploy_relative_path: String,
+    /// `"gameRootLoader"` | `"unknownExtra"` | `"nonGameExtra"`
+    pub category: String,
+    pub reason: String,
+    pub default_selected: bool,
 }
 
 #[derive(Serialize)]
@@ -485,12 +505,29 @@ pub struct ModConflictGroup {
     pub shared_model_targets: Vec<SharedModelTarget>,
 }
 
+/// 单条发生多 MOD 竞争的冲突文件明细（用于全局冲突优先级视图按位置与文件展示）。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflictFileEntry {
+    pub deploy_relative_path: String,
+    /// 竞争该文件的全部已启用 MOD ID，已按当前全局优先级从高到低排列。
+    pub participant_mod_ids: Vec<String>,
+    /// 当前优先级最高、实际胜出并生效的 MOD ID。
+    pub winner_mod_id: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConflictReport {
     pub conflict_count: usize,
     pub conflict_file_count: usize,
     pub groups: Vec<ModConflictGroup>,
+    /// 所有涉及冲突的已启用 MOD 全局优先级顺序（索引 0 优先级最高）。
+    #[serde(default)]
+    pub global_priority_order: Vec<String>,
+    /// 全部冲突文件明细（含竞争 MOD 列表与当前胜出 MOD）。
+    #[serde(default)]
+    pub conflict_file_entries: Vec<ModConflictFileEntry>,
     pub warnings: Vec<String>,
     pub message: String,
 }
@@ -524,6 +561,28 @@ pub struct ApplyConflictOrderResult {
     pub group_id: String,
     pub applied_file_count: usize,
     pub skipped_file_count: usize,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// 全局冲突优先级应用前的检查计划（仅统计实际需要覆写或补齐的目标文件）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyGlobalConflictOrderPlan {
+    pub conflict_mod_count: usize,
+    pub conflict_file_count: usize,
+    pub changed_file_count: usize,
+    pub requires_overwrite_confirmation: bool,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// 全局冲突优先级应用完成后的汇总结果。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyGlobalConflictOrderResult {
+    pub applied_file_count: usize,
+    pub unchanged_file_count: usize,
     pub warnings: Vec<String>,
     pub message: String,
 }
@@ -691,6 +750,9 @@ struct ConflictOrderStore {
     schema_version: u32,
     #[serde(default)]
     orders: HashMap<String, Vec<String>>,
+    /// 全局冲突 MOD 优先级顺序（从高到低，索引 0 优先级最高）。
+    #[serde(default)]
+    global_order: Vec<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -747,6 +809,8 @@ struct Candidate {
 enum DeployRoot {
     NativePc,
     NativePcChild(String),
+    /// 映射到 `nativePC/<subpath>/...`（例如 SPL 插件的独立 `CSharp/` 目录映射到 `nativePC/plugins/CSharp/...`）。
+    NativePcNested(String),
     GameRoot,
 }
 
@@ -926,18 +990,36 @@ pub fn install_mod_from_folder_with_progress(
     raw_path: String,
     allow_game_root: bool,
     preferred_name: Option<String>,
+    included_extra_source_paths: Option<Vec<String>>,
+    original_source_path: Option<String>,
     progress: &OperationReporter,
 ) -> Result<ModInstallResult, String> {
     let paths = library_paths(app)?;
     ensure_library_directories(&paths)?;
-    let mut result = install_mod_from_folder_into_with_options_and_progress(
+    let normalized_raw = normalize_user_path(&raw_path);
+    let is_staging_source = is_path_inside_directory(&normalized_raw, &paths.import_staging_path);
+    let effective_preferred_name = preferred_name.or_else(|| {
+        if is_staging_source {
+            original_source_path
+                .as_deref()
+                .map(|p| derive_mod_name(Path::new(p)))
+        } else {
+            None
+        }
+    });
+    let mut result = install_mod_from_folder_into_with_duplicate_name_check(
         raw_path,
         allow_game_root,
         &paths.installed_path,
-        preferred_name,
-        None,
+        effective_preferred_name,
+        original_source_path,
+        true,
+        included_extra_source_paths.as_deref(),
         progress,
     )?;
+    if is_staging_source && !result.already_installed {
+        let _ = fs::remove_dir_all(&normalized_raw);
+    }
     append_workspace_snapshot_warning(
         &mut result.message,
         update_workspace_snapshot_after_import(&paths, &result.mod_id),
@@ -984,6 +1066,19 @@ pub fn install_mod_from_archive_with_progress(
     if preview.status == "ambiguous" {
         return Ok(ModArchiveImportOutcome {
             status: "ambiguous".to_string(),
+            source_path: path_to_string(&staging_path),
+            original_archive_path: path_to_string(&archive_path),
+            message: preview.message.clone(),
+            preview: Some(preview),
+            install_result: None,
+        });
+    }
+
+    // 选项 B（完全透明）：只要检测到游戏根目录同级文件、非游戏附带文件或需确认游戏根目录，
+    // 保留暂存目录并交给前端展示文件勾选确认，绝不静默丢弃或擅自写入。
+    if preview.requires_extra_files_confirmation || preview.requires_game_root_confirmation {
+        return Ok(ModArchiveImportOutcome {
+            status: "needsConfirmation".to_string(),
             source_path: path_to_string(&staging_path),
             original_archive_path: path_to_string(&archive_path),
             message: preview.message.clone(),
@@ -1147,12 +1242,14 @@ fn preview_archive_staging_with_nested(
         deploy_root: "unknown".to_string(),
         content_root_path: None,
         requires_game_root_confirmation: false,
+        requires_extra_files_confirmation: false,
         message: format!(
             "识别到 {} 个可导入分支，请选择一个或多个。",
             candidates.len()
         ),
         file_count: 0,
         files: Vec::new(),
+        extra_files: Vec::new(),
         candidates,
         warnings,
     })
@@ -1202,7 +1299,7 @@ fn candidates_from_preview(
         suggested_name: if !archive_chain.is_empty() || relative_path.is_empty() {
             fallback_name
         } else {
-            derive_mod_name(&root)
+            suggested_candidate_name(Path::new(&preview.source_path), &root)
         },
         archive_chain,
         requires_game_root_confirmation: preview.requires_game_root_confirmation,
@@ -1226,6 +1323,8 @@ fn suggested_candidate_name(source_root: &Path, candidate_root: &Path) -> String
             if parent != source_root {
                 return derive_mod_name(parent);
             }
+            // 位于源根目录下的 nativePC 不能直接命名为 "nativePC"，标记为主版本供前端拼接压缩包名。
+            return "主版本".to_string();
         }
     }
     derive_mod_name(candidate_root)
@@ -1450,11 +1549,51 @@ pub fn install_mod_branches_with_progress(
             if !candidate.starts_with(&source) {
                 return Err("所选分支不属于当前导入来源目录。".to_string());
             }
-            let mut preview =
-                preview_mod_import_with_progress(path_to_string(&candidate), false, progress)?;
+            // 若分支候选是子目录下的 nativePC（例如 OptionA/nativePC），检查其直接父目录是否附带同级加载器文件，
+            // 避免多分支包中的 AsteraLoader / SPL 同级根目录文件在分支导入时被遗漏。
+            let mut effective_candidate = candidate.clone();
+            let mut default_loader_extras: Option<Vec<String>> = None;
+            if file_name_equals(&candidate, "nativepc") {
+                if let Some(parent) = candidate.parent() {
+                    if parent != source && parent.starts_with(&source) {
+                        if let Ok(parent_preview) = preview_mod_import_with_progress(
+                            path_to_string(parent),
+                            false,
+                            progress,
+                        ) {
+                            if parent_preview.status == "ready"
+                                && parent_preview.content_root_path.as_deref()
+                                    == Some(path_to_string(&candidate).as_str())
+                            {
+                                let loader_paths = parent_preview
+                                    .extra_files
+                                    .iter()
+                                    .filter(|extra| {
+                                        extra.default_selected && extra.category == "gameRootLoader"
+                                    })
+                                    .map(|extra| extra.source_path.clone())
+                                    .collect::<Vec<_>>();
+                                if !loader_paths.is_empty() {
+                                    effective_candidate = parent.to_path_buf();
+                                    default_loader_extras = Some(loader_paths);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut preview = preview_mod_import_with_progress(
+                path_to_string(&effective_candidate),
+                false,
+                progress,
+            )?;
             if preview.requires_game_root_confirmation && selection.allow_game_root {
-                preview =
-                    preview_mod_import_with_progress(path_to_string(&candidate), true, progress)?;
+                preview = preview_mod_import_with_progress(
+                    path_to_string(&effective_candidate),
+                    true,
+                    progress,
+                )?;
             }
             if preview.status != "ready" {
                 return Err(format!(
@@ -1464,23 +1603,28 @@ pub fn install_mod_branches_with_progress(
             }
             progress.report("正在导入 MOD 分支", index, None, Some(branch_name.clone()));
 
-            let result = match find_installed_mod_by_content_with_options(
-                &contexts,
-                &candidate,
-                selection.allow_game_root,
-                progress,
-            )? {
+            let result = match if default_loader_extras.is_none() {
+                find_installed_mod_by_content_with_options(
+                    &contexts,
+                    &effective_candidate,
+                    selection.allow_game_root,
+                    progress,
+                )?
+            } else {
+                None
+            } {
                 Some(existing) => existing,
                 None => {
-                    let installed =
-                        install_mod_from_folder_into_with_options_and_progress_allow_same_name(
-                            path_to_string(&candidate),
-                            selection.allow_game_root,
-                            &paths.installed_path,
-                            Some(branch_name),
-                            Some(path_to_string(&original_source)),
-                            progress,
-                        )?;
+                    let installed = install_mod_from_folder_into_with_duplicate_name_check(
+                        path_to_string(&effective_candidate),
+                        selection.allow_game_root,
+                        &paths.installed_path,
+                        Some(branch_name),
+                        Some(path_to_string(&original_source)),
+                        false,
+                        default_loader_extras.as_deref(),
+                        progress,
+                    )?;
                     newly_installed_ids.push(installed.mod_id.clone());
                     contexts.push(load_installed_manifest(
                         &paths.installed_path,
@@ -2193,7 +2337,20 @@ pub fn get_mod_workspace_snapshot_with_progress(
     ensure_library_directories(&paths)?;
 
     progress.report("正在读取工作区快照", 0, None, None);
-    if let Some(stored) = read_stored_workspace_snapshot(&paths.workspace_snapshot_path)? {
+    if let Some(mut stored) = read_stored_workspace_snapshot(&paths.workspace_snapshot_path)? {
+        if stored.snapshot.conflict_report.conflict_file_count > 0
+            && stored
+                .snapshot
+                .conflict_report
+                .conflict_file_entries
+                .is_empty()
+        {
+            // 兼容旧版缓存快照：从已有内存索引补齐全局冲突顺序与文件级胜出明细，避免首次升级需手动刷新。
+            let conflict_store = read_conflict_order_store(&paths.installed_path)?;
+            stored.snapshot.conflict_report =
+                build_mod_conflict_report_from_workspace_index(&stored.mod_index, &conflict_store);
+            let _ = save_stored_workspace_snapshot(&paths.workspace_snapshot_path, &stored);
+        }
         return Ok(stored.snapshot);
     }
 
@@ -2568,6 +2725,8 @@ fn mark_all_workspace_mods_disabled(paths: &LibraryPaths) -> Result<(), String> 
         conflict_count: 0,
         conflict_file_count: 0,
         groups: Vec::new(),
+        global_priority_order: Vec::new(),
+        conflict_file_entries: Vec::new(),
         warnings: Vec::new(),
         message: "未发现已启用 MOD 之间的文件冲突。".to_string(),
     };
@@ -3109,8 +3268,11 @@ pub fn apply_mod_remap_with_progress(
 ) -> Result<ModRemapApplyResult, String> {
     let paths = library_paths(app)?;
     ensure_library_directories(&paths)?;
-    let mut result = apply_mod_remap_from_with_progress(
+    // 未启用 MOD 改绑不依赖游戏目录；已启用 MOD 需自动清理旧槽位并重新部署到新槽位。
+    let game_root = resolve_game_root(app).ok();
+    let mut result = apply_mod_remap_in_with_progress(
         &paths.installed_path,
+        game_root.as_deref(),
         &mod_id,
         &group_key,
         target_id,
@@ -3400,6 +3562,42 @@ pub fn apply_conflict_order_with_progress(
     Ok(result)
 }
 
+/// 按前端提交的全局冲突 MOD 优先级预览即将发生归属变更的文件数与覆盖风险（不写盘）。
+pub fn preview_apply_global_conflict_order(
+    app: &tauri::AppHandle,
+    mod_order: Vec<String>,
+) -> Result<ApplyGlobalConflictOrderPlan, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    let game_root = resolve_game_root(app)?;
+    preview_apply_global_conflict_order_from(&paths.installed_path, &game_root, &mod_order)
+}
+
+/// 按全局冲突 MOD 优先级保存顺序并增量同步发生归属变更的冲突文件到游戏目录。
+pub fn apply_global_conflict_order_with_progress(
+    app: &tauri::AppHandle,
+    mod_order: Vec<String>,
+    confirm_overwrite: bool,
+    progress: &OperationReporter,
+) -> Result<ApplyGlobalConflictOrderResult, String> {
+    let paths = library_paths(app)?;
+    ensure_library_directories(&paths)?;
+    let game_root = resolve_game_root(app)?;
+    let (mut result, changed_mod_ids) = apply_global_conflict_order_from_with_progress(
+        &paths.installed_path,
+        &game_root,
+        &mod_order,
+        confirm_overwrite,
+        progress,
+    )?;
+    if let Err(error) = update_workspace_snapshot_after_mod_changes(&paths, &changed_mod_ids, &[]) {
+        result
+            .warnings
+            .push(format!("工作区快照更新失败，请手动刷新：{error}"));
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 fn install_mod_from_folder_into(
     raw_path: String,
@@ -3431,6 +3629,7 @@ fn install_mod_from_folder_into_with_options_and_progress(
         preferred_name,
         original_source_path,
         true,
+        None,
         progress,
     )
 }
@@ -3451,10 +3650,12 @@ fn install_mod_from_folder_into_with_options_and_progress_allow_same_name(
         preferred_name,
         original_source_path,
         false,
+        None,
         progress,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_mod_from_folder_into_with_duplicate_name_check(
     raw_path: String,
     allow_game_root: bool,
@@ -3462,6 +3663,7 @@ fn install_mod_from_folder_into_with_duplicate_name_check(
     preferred_name: Option<String>,
     original_source_path: Option<String>,
     check_name_duplicate: bool,
+    included_extra_source_paths: Option<&[String]>,
     progress: &OperationReporter,
 ) -> Result<ModInstallResult, String> {
     let preview = preview_mod_import_with_progress(raw_path, allow_game_root, progress)?;
@@ -3479,7 +3681,40 @@ fn install_mod_from_folder_into_with_duplicate_name_check(
         .ok_or_else(|| "MOD content root was not resolved.".to_string())?;
     let source_root = PathBuf::from(&content_root_path);
     let deploy_root = deploy_root_from_preview(&preview, &source_root)?;
-    let files = build_file_previews(&source_root, &deploy_root, progress)?;
+    let mut files = build_file_previews(&source_root, &deploy_root, progress)?;
+    if preview.detection_method == "userConfirmedGameRoot" {
+        // 游戏根目录识别模式中，非游戏杂项已拆分到 extra_files 供用户按需勾选，避免重复写入。
+        let extra_source_keys = preview
+            .extra_files
+            .iter()
+            .map(|extra| normalized_fs_key(&extra.source_path))
+            .collect::<HashSet<_>>();
+        files.retain(|file| !extra_source_keys.contains(&normalized_fs_key(&file.source_path)));
+    }
+    if let Some(selected_extra_paths) = included_extra_source_paths {
+        let selected_keys = selected_extra_paths
+            .iter()
+            .map(|path| normalized_fs_key(path))
+            .collect::<HashSet<_>>();
+        let mut existing_deploy_keys = files
+            .iter()
+            .map(|file| conflict_path_key(&file.deploy_relative_path))
+            .collect::<HashSet<_>>();
+        for extra in &preview.extra_files {
+            if !selected_keys.contains(&normalized_fs_key(&extra.source_path)) {
+                continue;
+            }
+            let deploy_key = conflict_path_key(&extra.deploy_relative_path);
+            if existing_deploy_keys.insert(deploy_key) {
+                files.push(ModImportFilePreview {
+                    source_path: extra.source_path.clone(),
+                    source_relative_path: extra.source_relative_path.clone(),
+                    deploy_relative_path: extra.deploy_relative_path.clone(),
+                });
+            }
+        }
+        files.sort_by_key(|file| file.deploy_relative_path.to_lowercase());
+    }
 
     if files.is_empty() {
         return Err("MOD import has no files to copy.".to_string());
@@ -3574,6 +3809,16 @@ fn install_mod_from_folder_into_with_duplicate_name_check(
                 .ok_or_else(|| "无法确定分类数据目录。".to_string())?;
             save_mod_category_store(&categories_path, &category_store)?;
         }
+        let effective_deploy_root = if installed_files.iter().any(|file| {
+            !file
+                .deploy_relative_path
+                .to_ascii_lowercase()
+                .starts_with("nativepc/")
+        }) {
+            "gameRoot".to_string()
+        } else {
+            preview.deploy_root.clone()
+        };
         let manifest_path = temp_mod_path.join("manifest.json");
         let manifest = InstalledModManifest {
             schema_version: CURRENT_MOD_MANIFEST_SCHEMA_VERSION,
@@ -3587,7 +3832,7 @@ fn install_mod_from_folder_into_with_duplicate_name_check(
             legacy_sources: Vec::new(),
             content_root_path,
             detection_method: preview.detection_method.clone(),
-            deploy_root: preview.deploy_root.clone(),
+            deploy_root: effective_deploy_root,
             installed_at_unix_seconds: unix_seconds_now()?,
             enabled: false,
             partially_overridden: false,
@@ -3873,7 +4118,7 @@ fn same_normalized_path(left: &str, right: &str) -> bool {
 
 fn preview_from_candidates(
     source_path: &Path,
-    candidates: Vec<Candidate>,
+    mut candidates: Vec<Candidate>,
     warnings: Vec<String>,
     progress: &OperationReporter,
 ) -> Result<Option<ModImportPreview>, String> {
@@ -3881,13 +4126,16 @@ fn preview_from_candidates(
         return Ok(None);
     }
 
-    let mut shallowest = candidates;
-    shallowest.sort_by_key(|candidate| candidate.depth);
-    let selected_depth = shallowest[0].depth;
-    shallowest.retain(|candidate| candidate.depth == selected_depth);
+    // 保留所有不同深度的独立分支（不再按最浅深度截断，避免深层可选分支被静默忽略）。
+    candidates.sort_by_key(|candidate| {
+        (
+            candidate.depth,
+            path_to_string(&candidate.root_path).to_lowercase(),
+        )
+    });
 
-    if shallowest.len() > 1 {
-        let candidate_dtos = build_candidate_dtos(source_path, &shallowest, progress)?;
+    if candidates.len() > 1 {
+        let candidate_dtos = build_candidate_dtos(source_path, &candidates, progress)?;
 
         return Ok(Some(ModImportPreview {
             source_path: path_to_string(source_path),
@@ -3897,26 +4145,50 @@ fn preview_from_candidates(
             deploy_root: "unknown".to_string(),
             content_root_path: None,
             requires_game_root_confirmation: false,
+            requires_extra_files_confirmation: false,
             message: "Multiple possible MOD content roots were found. Choose one before importing."
                 .to_string(),
             file_count: 0,
             files: Vec::new(),
+            extra_files: Vec::new(),
             candidates: candidate_dtos,
             warnings,
         }));
     }
 
-    let candidate = shallowest
+    let candidate = candidates
         .into_iter()
         .next()
         .ok_or_else(|| "Could not select MOD import candidate.".to_string())?;
     let files = build_file_previews(&candidate.root_path, &candidate.deploy_root, progress)?;
+    let extra_files = collect_extra_files_outside_root(source_path, &candidate.root_path)?;
+    let requires_extra_files_confirmation = !extra_files.is_empty();
     let file_count = files.len();
     let mut preview_files = files;
 
     if preview_files.len() > PREVIEW_FILE_LIMIT {
         preview_files.truncate(PREVIEW_FILE_LIMIT);
     }
+
+    let message = if requires_extra_files_confirmation {
+        let loader_count = extra_files
+            .iter()
+            .filter(|f| f.category == "gameRootLoader")
+            .count();
+        if loader_count > 0 {
+            format!(
+                "已识别 MOD 内容（{file_count} 个文件），同时检测到 {loader_count} 个游戏根目录加载器/前置文件及 {} 个其他外层文件，请确认勾选后再导入。",
+                extra_files.len() - loader_count
+            )
+        } else {
+            format!(
+                "已识别 MOD 内容（{file_count} 个文件），同时检测到 {} 个位于内容目录之外的文件，请确认勾选后再导入。",
+                extra_files.len()
+            )
+        }
+    } else {
+        "MOD content root was recognized.".to_string()
+    };
 
     Ok(Some(ModImportPreview {
         source_path: path_to_string(source_path),
@@ -3926,9 +4198,11 @@ fn preview_from_candidates(
         deploy_root: deploy_root_label(&candidate.deploy_root).to_string(),
         content_root_path: Some(path_to_string(&candidate.root_path)),
         requires_game_root_confirmation: false,
-        message: "MOD content root was recognized.".to_string(),
+        requires_extra_files_confirmation,
+        message,
         file_count,
         files: preview_files,
+        extra_files,
         candidates: Vec::new(),
         warnings,
     }))
@@ -3940,10 +4214,9 @@ fn preview_game_root_fallback(
     warnings: Vec<String>,
     progress: &OperationReporter,
 ) -> Result<ModImportPreview, String> {
-    let files = build_file_previews(source_path, &DeployRoot::GameRoot, progress)?;
-    let file_count = files.len();
+    let all_files = build_file_previews(source_path, &DeployRoot::GameRoot, progress)?;
 
-    if file_count == 0 {
+    if all_files.is_empty() {
         return Ok(ModImportPreview {
             source_path: path_to_string(source_path),
             original_source_path: path_to_string(source_path),
@@ -3952,21 +4225,53 @@ fn preview_game_root_fallback(
             deploy_root: "unknown".to_string(),
             content_root_path: None,
             requires_game_root_confirmation: false,
+            requires_extra_files_confirmation: false,
             message: "No files were found in this directory.".to_string(),
-            file_count,
+            file_count: 0,
             files: Vec::new(),
+            extra_files: Vec::new(),
             candidates: Vec::new(),
             warnings,
         });
     }
 
-    let mut preview_files = files;
+    // 识别纯游戏根目录加载器/前置特征，仅用于给出明确识别提示，不跳过游戏根目录确认安全门禁。
+    let detected_loader_hint = all_files
+        .iter()
+        .find_map(|file| classify_known_game_root_loader(&file.deploy_relative_path));
+    let has_non_junk_file = all_files
+        .iter()
+        .any(|file| !is_non_game_extra_path(&file.deploy_relative_path));
 
+    let mut standard_files = Vec::new();
+    let mut extra_files = Vec::new();
+    for file in all_files {
+        if allow_game_root
+            && has_non_junk_file
+            && is_non_game_extra_path(&file.deploy_relative_path)
+        {
+            extra_files.push(ModImportExtraFile {
+                source_path: file.source_path,
+                source_relative_path: file.source_relative_path,
+                deploy_relative_path: file.deploy_relative_path,
+                category: "nonGameExtra".to_string(),
+                reason: "说明文档、预览图片或系统杂项文件（默认不安装，如需保留可勾选）"
+                    .to_string(),
+                default_selected: false,
+            });
+        } else {
+            standard_files.push(file);
+        }
+    }
+
+    let file_count = standard_files.len();
+    let mut preview_files = standard_files;
     if preview_files.len() > PREVIEW_FILE_LIMIT {
         preview_files.truncate(PREVIEW_FILE_LIMIT);
     }
 
     if allow_game_root {
+        let requires_extra_files_confirmation = !extra_files.is_empty();
         Ok(ModImportPreview {
             source_path: path_to_string(source_path),
             original_source_path: path_to_string(source_path),
@@ -3975,14 +4280,31 @@ fn preview_game_root_fallback(
             deploy_root: deploy_root_label(&DeployRoot::GameRoot).to_string(),
             content_root_path: Some(path_to_string(source_path)),
             requires_game_root_confirmation: false,
-            message: "User confirmed this MOD should be installed relative to the game root."
-                .to_string(),
+            requires_extra_files_confirmation,
+            message: if requires_extra_files_confirmation {
+                format!(
+                    "已确认按游戏根目录导入（{file_count} 个核心文件），另检测到 {} 个非游戏附带文件，请按需勾选后导入。",
+                    extra_files.len()
+                )
+            } else {
+                "User confirmed this MOD should be installed relative to the game root.".to_string()
+            },
             file_count,
             files: preview_files,
+            extra_files,
             candidates: Vec::new(),
             warnings,
         })
     } else {
+        let mut warnings = warnings;
+        let message = if let Some(loader_hint) = detected_loader_hint {
+            warnings.push(format!("检测到游戏根目录加载器/前置文件：{loader_hint}"));
+            format!(
+                "检测到游戏根目录加载器/前置文件（{loader_hint}），但未包含 nativePC 目录；请确认后按游戏根目录导入。"
+            )
+        } else {
+            "Could not find nativePC or known nativePC child folders. Some MODs install at the game root; confirm before using this mapping.".to_string()
+        };
         Ok(ModImportPreview {
             source_path: path_to_string(source_path),
             original_source_path: path_to_string(source_path),
@@ -3991,9 +4313,11 @@ fn preview_game_root_fallback(
             deploy_root: deploy_root_label(&DeployRoot::GameRoot).to_string(),
             content_root_path: Some(path_to_string(source_path)),
             requires_game_root_confirmation: true,
-            message: "Could not find nativePC or known nativePC child folders. Some MODs install at the game root; confirm before using this mapping.".to_string(),
+            requires_extra_files_confirmation: false,
+            message,
             file_count,
             files: preview_files,
+            extra_files: Vec::new(),
             candidates: Vec::new(),
             warnings,
         })
@@ -4009,49 +4333,332 @@ fn invalid_preview(source_path: PathBuf, message: &str) -> ModImportPreview {
         deploy_root: "unknown".to_string(),
         content_root_path: None,
         requires_game_root_confirmation: false,
+        requires_extra_files_confirmation: false,
         message: message.to_string(),
         file_count: 0,
         files: Vec::new(),
+        extra_files: Vec::new(),
         candidates: Vec::new(),
         warnings: Vec::new(),
     }
 }
 
 fn detect_candidates(source_path: &Path, directories: &[PathBuf]) -> Vec<Candidate> {
-    let native_pc_candidates = directories
-        .iter()
-        .filter(|path| file_name_equals(path, "nativepc"))
-        .map(|path| Candidate {
-            root_path: path.clone(),
-            detection_method: "nativePcDirectory",
-            deploy_root: DeployRoot::NativePc,
-            depth: depth_from(source_path, path),
-        })
-        .collect::<Vec<_>>();
+    let mut candidates: Vec<Candidate> = Vec::new();
 
-    if !native_pc_candidates.is_empty() {
-        return native_pc_candidates;
+    // 1. 收集全部 nativePC 目录（跳过嵌套在其他 nativePC 内部的误匹配）
+    for dir in directories {
+        if file_name_equals(dir, "nativepc")
+            && !candidates
+                .iter()
+                .any(|existing| dir.starts_with(&existing.root_path))
+        {
+            candidates.push(Candidate {
+                root_path: dir.clone(),
+                detection_method: "nativePcDirectory",
+                deploy_root: DeployRoot::NativePc,
+                depth: depth_from(source_path, dir),
+            });
+        }
     }
 
-    if let Some(child_name) = common_native_pc_child_name(source_path) {
-        return vec![Candidate {
-            root_path: source_path.to_path_buf(),
-            detection_method: "selectedNativePcChildDirectory",
-            deploy_root: DeployRoot::NativePcChild(child_name),
-            depth: 0,
-        }];
+    // 2. 若源目录本身就是常见 nativePC 子目录（如 pl/、plugins/）或 SPL CSharp/ 目录，且内部不含 nativePC
+    if candidates.is_empty() && !is_inside_known_game_root_loader_dir(source_path, source_path) {
+        if file_name_equals(source_path, "csharp") {
+            return vec![Candidate {
+                root_path: source_path.to_path_buf(),
+                detection_method: "splCSharpDirectory",
+                deploy_root: DeployRoot::NativePcNested("plugins/CSharp".to_string()),
+                depth: 0,
+            }];
+        }
+        if let Some(child_name) = common_native_pc_child_name(source_path) {
+            return vec![Candidate {
+                root_path: source_path.to_path_buf(),
+                detection_method: "selectedNativePcChildDirectory",
+                deploy_root: DeployRoot::NativePcChild(child_name),
+                depth: 0,
+            }];
+        }
     }
 
-    directories
-        .iter()
-        .filter(|path| has_common_native_pc_child(path))
-        .map(|path| Candidate {
-            root_path: path.clone(),
-            detection_method: "nativePcChildDirectory",
-            deploy_root: DeployRoot::NativePc,
-            depth: depth_from(source_path, path),
+    // 3. 补充扫描未被已有候选覆盖的独立分支：含常见 nativePC 子目录的根，以及独立 SPL CSharp/ 目录
+    // 排除 AsteraLoader/、reshade-shaders/、SPL/ 等游戏根目录加载器目录，防止 AsteraLoader/plugins 被误判为第二个 nativePC 分支。
+    for dir in directories {
+        if is_inside_known_game_root_loader_dir(source_path, dir) {
+            continue;
+        }
+        if candidates.iter().any(|existing| {
+            dir.starts_with(&existing.root_path) || existing.root_path.starts_with(dir)
+        }) {
+            continue;
+        }
+        if has_common_native_pc_child(dir) {
+            candidates.push(Candidate {
+                root_path: dir.clone(),
+                detection_method: "nativePcChildDirectory",
+                deploy_root: DeployRoot::NativePc,
+                depth: depth_from(source_path, dir),
+            });
+            continue;
+        }
+        if file_name_equals(dir, "csharp")
+            && !dir
+                .parent()
+                .is_some_and(|parent| file_name_equals(parent, "plugins"))
+        {
+            candidates.push(Candidate {
+                root_path: dir.clone(),
+                detection_method: "splCSharpDirectory",
+                deploy_root: DeployRoot::NativePcNested("plugins/CSharp".to_string()),
+                depth: depth_from(source_path, dir),
+            });
+        }
+    }
+
+    candidates
+}
+
+/// 判断目录是否位于已知游戏根目录加载器/系统杂项目录下（如 AsteraLoader/plugins），
+/// 这类目录必须保持游戏根目录相对路径，不能被误识别为 nativePC 子目录分支。
+fn is_inside_known_game_root_loader_dir(source_path: &Path, dir: &Path) -> bool {
+    let check_name = |name: &str| {
+        matches!(
+            name.to_ascii_lowercase().as_str(),
+            "asteraloader" | "reshade-shaders" | "spl" | "__macosx"
+        )
+    };
+    if let Ok(rel) = dir.strip_prefix(source_path) {
+        if rel
+            .components()
+            .any(|component| component.as_os_str().to_str().is_some_and(check_name))
+        {
+            return true;
+        }
+    }
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(check_name)
+}
+
+fn normalized_fs_key(path: &str) -> String {
+    let s = path.replace('\\', "/");
+    if cfg!(windows) {
+        s.to_ascii_lowercase()
+    } else {
+        s
+    }
+}
+
+fn is_path_inside_directory(path: &Path, parent_dir: &Path) -> bool {
+    let Ok(canon_parent) = parent_dir.canonicalize() else {
+        return false;
+    };
+    let Ok(canon_path) = path.canonicalize() else {
+        return false;
+    };
+    canon_path != canon_parent && canon_path.starts_with(&canon_parent)
+}
+
+/// 识别已知位于 MHW 游戏根目录的加载器/前置文件（AsteraLoader、SharpPluginLoader、Stracker's Loader、ReShade 等）。
+fn classify_known_game_root_loader(deploy_relative_path: &str) -> Option<&'static str> {
+    let lower = deploy_relative_path
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_ascii_lowercase();
+    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+
+    if file_name == "asteraloader.exe"
+        || file_name == "asteraloader.dll"
+        || file_name == "asteraloader.toml"
+        || file_name == "asteraloader.json"
+        || file_name == "stracker_compat.dll"
+        || lower.starts_with("asteraloader/")
+    {
+        return Some("识别为 AsteraLoader 游戏根目录文件（默认一并安装到游戏根目录）");
+    }
+
+    if file_name == "winmm.dll"
+        || file_name.starts_with("sharppluginloader")
+        || lower.starts_with("spl/")
+    {
+        return Some("识别为 SharpPluginLoader (SPL) 游戏根目录文件（默认一并安装到游戏根目录）");
+    }
+
+    if matches!(
+        file_name,
+        "dinput8.dll" | "dtdata.dll" | "loader.dll" | "loader-config.json"
+    ) {
+        return Some("识别为 Stracker's Loader 游戏根目录文件（默认一并安装到游戏根目录）");
+    }
+
+    if matches!(
+        file_name,
+        "dxgi.dll" | "d3d11.dll" | "d3d12.dll" | "reshade.ini" | "reshadepreset.ini"
+    ) || lower.starts_with("reshade-shaders/")
+        || file_name.starts_with("performancebooster")
+        || file_name.ends_with(".asi")
+    {
+        return Some("识别为游戏根目录前置/画质补丁文件（默认一并安装到游戏根目录）");
+    }
+
+    None
+}
+
+/// 判断是否为典型的非游戏附带文件（说明文档、预览图、系统缩略图、嵌套压缩包原件等）。
+fn is_non_game_extra_path(relative_path: &str) -> bool {
+    let lower = relative_path
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_ascii_lowercase();
+    if lower.starts_with("__macosx/") || lower.contains("/__macosx/") {
+        return true;
+    }
+    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+    if matches!(file_name, "thumbs.db" | ".ds_store" | "desktop.ini") {
+        return true;
+    }
+    if file_name.contains("readme")
+        || file_name.contains("license")
+        || file_name.contains("changelog")
+        || file_name.contains("说明")
+        || file_name.contains("必看")
+        || file_name.contains("注意事项")
+    {
+        return true;
+    }
+    let ext = file_name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    matches!(
+        ext,
+        "txt"
+            | "md"
+            | "markdown"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "rtf"
+            | "url"
+            | "lnk"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "bmp"
+            | "mp4"
+            | "mov"
+            | "avi"
+            | "mkv"
+            | "zip"
+            | "7z"
+            | "rar"
+    )
+}
+
+/// 扫描源包中位于已识别内容根（如 `nativePC`）之外的全部文件，并逐一分类说明，避免任何文件被静默丢弃。
+fn collect_extra_files_outside_root(
+    source_path: &Path,
+    content_root: &Path,
+) -> Result<Vec<ModImportExtraFile>, String> {
+    if source_path == content_root {
+        return Ok(Vec::new());
+    }
+    // 若内容根是某个子目录（如 AsteraLoader-0.2.4/nativePC），同级父目录即对应游戏根目录基准。
+    let pack_base = content_root
+        .parent()
+        .filter(|parent| parent.starts_with(source_path))
+        .unwrap_or(source_path);
+
+    let mut extras = Vec::new();
+    let mut stack = vec![source_path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if dir == content_root {
+            continue;
+        }
+        let entries = fs::read_dir(&dir)
+            .map_err(|error| format!("Could not read directory {}: {error}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!("Could not read entry under {}: {error}", dir.display())
+            })?;
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path)
+                .map_err(|error| format!("Could not read metadata {}: {error}", path.display()))?;
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                if path == content_root
+                    || path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == ".acumod-nested")
+                {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+
+            let source_rel = safe_relative_path(path.strip_prefix(source_path).map_err(|e| {
+                format!(
+                    "Could not make {} relative to {}: {e}",
+                    path.display(),
+                    source_path.display()
+                )
+            })?)?;
+            let deploy_rel = if let Ok(rel_to_pack) = path.strip_prefix(pack_base) {
+                safe_relative_path(rel_to_pack)?
+            } else {
+                source_rel.clone()
+            };
+
+            let (category, reason, default_selected) = if let Some(loader_reason) =
+                classify_known_game_root_loader(&deploy_rel)
+            {
+                ("gameRootLoader", loader_reason, true)
+            } else if is_non_game_extra_path(&deploy_rel) || is_non_game_extra_path(&source_rel) {
+                (
+                        "nonGameExtra",
+                        "位于 MOD 内容目录之外的说明文档、预览图或系统杂项（默认不安装，如需保留可勾选）",
+                        false,
+                    )
+            } else {
+                (
+                    "unknownExtra",
+                    "位于 MOD 内容目录之外的其他文件（默认不安装；如确认需放到游戏根目录请勾选）",
+                    false,
+                )
+            };
+
+            extras.push(ModImportExtraFile {
+                source_path: path_to_string(&path),
+                source_relative_path: source_rel,
+                deploy_relative_path: deploy_rel,
+                category: category.to_string(),
+                reason: reason.to_string(),
+                default_selected,
+            });
+        }
+    }
+
+    // 按类别重要性排序：已知加载器根文件 > 未知外层文件 > 非游戏杂项
+    extras.sort_by(|a, b| {
+        let rank = |cat: &str| match cat {
+            "gameRootLoader" => 0u8,
+            "unknownExtra" => 1u8,
+            _ => 2u8,
+        };
+        rank(&a.category).cmp(&rank(&b.category)).then_with(|| {
+            a.deploy_relative_path
+                .to_lowercase()
+                .cmp(&b.deploy_relative_path.to_lowercase())
         })
-        .collect()
+    });
+    Ok(extras)
 }
 
 fn scan_directories(root: &Path, progress: &OperationReporter) -> Result<ScanResult, String> {
@@ -4210,6 +4817,9 @@ fn collect_file_previews(
             DeployRoot::NativePc => format!("nativePC/{source_relative_path}"),
             DeployRoot::NativePcChild(child_name) => {
                 format!("nativePC/{child_name}/{source_relative_path}")
+            }
+            DeployRoot::NativePcNested(prefix) => {
+                format!("nativePC/{prefix}/{source_relative_path}")
             }
             DeployRoot::GameRoot => source_relative_path.clone(),
         };
@@ -4733,7 +5343,7 @@ fn get_mod_remap_details_from(
     let message = if groups.is_empty() {
         "该 MOD 没有支持改绑的模型目标；人物语音仅保留识别。".to_string()
     } else if context.manifest.enabled || !context.manifest.deployed_files.is_empty() {
-        "请先禁用并清理该 MOD 的部署记录，再修改替换目标。".to_string()
+        "该 MOD 当前处于启用状态，保存改绑时将自动清理旧槽位、更新改绑并重新启用。".to_string()
     } else {
         format!("可修改 {} 个模型替换分组。", groups.len())
     };
@@ -4755,7 +5365,6 @@ fn preview_mod_remap_from(
     target_id: Option<String>,
 ) -> Result<ModRemapPlan, String> {
     let context = load_installed_manifest(installed_root, mod_id)?;
-    ensure_manifest_can_remap(&context.manifest)?;
     let replacements = model_replacements_for_manifest(&context.manifest, &context.content_path)?;
     let (current_groups, _) =
         build_model_remap_groups(&replacements, &context.manifest.model_remaps)?;
@@ -4929,6 +5538,62 @@ fn apply_mod_remap_from(
         target_id,
         &OperationReporter::default(),
     )
+}
+
+/// 支持直接对「已启用」或「未启用」MOD 执行模型改绑：
+/// 若 MOD 当前已启用，则先校验新目标合法，再自动执行「禁用清理旧槽位（并恢复旧槽位冲突对手）→ 保存改绑 → 重新启用到新槽位」。
+fn apply_mod_remap_in_with_progress(
+    installed_root: &Path,
+    game_root: Option<&Path>,
+    mod_id: &str,
+    group_key: &str,
+    target_id: Option<String>,
+    progress: &OperationReporter,
+) -> Result<ModRemapApplyResult, String> {
+    // 1. 先只读校验改绑目标，若参数非法在触碰游戏目录前即安全中止。
+    progress.report("正在检查模型替换", 0, None, None);
+    let _ = preview_mod_remap_from(installed_root, mod_id, group_key, target_id.clone())?;
+
+    let initial_context = load_installed_manifest(installed_root, mod_id)?;
+    let was_enabled = initial_context.manifest.enabled;
+    let has_deployed = !initial_context.manifest.deployed_files.is_empty();
+
+    if !was_enabled && !has_deployed {
+        return apply_mod_remap_from_with_progress(
+            installed_root,
+            mod_id,
+            group_key,
+            target_id,
+            progress,
+        );
+    }
+
+    let game_root = game_root.ok_or_else(|| {
+        "当前 MOD 处于已启用状态，请先在设置中配置有效的 MHW 游戏目录，以便自动清理旧槽位并重新启用。"
+            .to_string()
+    })?;
+
+    // 2. 先禁用清理旧槽位（会自动恢复旧槽位上原本被覆盖的其他已启用 MOD）。
+    progress.report("正在清理旧模型槽位", 0, None, None);
+    disable_mod_from_with_progress(installed_root, game_root, mod_id, progress)?;
+
+    // 3. 写入新的模型改绑配置（仅修改 manifest，不改动本地库原文件）。
+    let mut result =
+        apply_mod_remap_from_with_progress(installed_root, mod_id, group_key, target_id, progress)?;
+
+    // 4. 若原本处于启用状态，自动重新启用到新槽位（遇未接管外部文件时不静默覆盖，提示用户手动确认）。
+    if was_enabled {
+        let enable_plan = preview_enable_mod_from(installed_root, game_root, mod_id)?;
+        if enable_plan.requires_overwrite_confirmation {
+            result.message = "模型改绑已保存且旧槽位已清理；新目标槽位存在未由 Acumod 管理的同名文件，未自动重新启用，请在 MOD 库中手动启用确认覆盖。".to_string();
+        } else {
+            progress.report("正在重新启用到新模型槽位", 0, None, None);
+            enable_mod_from_with_progress(installed_root, game_root, mod_id, false, progress)?;
+            result.message = "已自动禁用旧槽位、保存模型改绑并重新启用到新槽位。".to_string();
+        }
+    }
+
+    Ok(result)
 }
 
 fn apply_mod_remap_from_with_progress(
@@ -6028,6 +6693,7 @@ fn move_conflict_participant_from(
 
     order.swap(index, target_index);
     store.orders.insert(group_id.to_string(), order.clone());
+    sync_global_order_from_group_order(&mut store, &order);
     save_conflict_order_store(installed_root, &store)?;
     update_workspace_snapshot_conflict_order(installed_root, group_id, &order)?;
 
@@ -6073,6 +6739,7 @@ fn set_conflict_participant_order_from(
     store
         .orders
         .insert(group_id.to_string(), participant_order.clone());
+    sync_global_order_from_group_order(&mut store, &participant_order);
     save_conflict_order_store(installed_root, &store)?;
     update_workspace_snapshot_conflict_order(installed_root, group_id, &participant_order)
 }
@@ -6333,6 +7000,302 @@ fn apply_conflict_order_from_with_progress(
     })
 }
 
+fn validate_proposed_global_conflict_order(
+    report: &ModConflictReport,
+    mod_order: &[String],
+) -> Result<Vec<String>, String> {
+    let mut normalized = Vec::with_capacity(mod_order.len());
+    let mut unique = HashSet::new();
+    for mod_id in mod_order {
+        validate_mod_id(mod_id)?;
+        if !unique.insert(mod_id.clone()) {
+            return Err("冲突优先级顺序包含重复 MOD。".to_string());
+        }
+        normalized.push(mod_id.clone());
+    }
+
+    let expected_ids = report
+        .global_priority_order
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>();
+    if expected_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if expected_ids != unique {
+        return Err("当前冲突 MOD 列表已发生变化，请刷新后重试。".to_string());
+    }
+    Ok(normalized)
+}
+
+fn winner_from_global_order<'a>(
+    global_order: &'a [String],
+    participant_ids: &[String],
+) -> Option<&'a str> {
+    global_order
+        .iter()
+        .find(|mod_id| participant_ids.iter().any(|pid| pid == *mod_id))
+        .map(String::as_str)
+}
+
+fn preview_apply_global_conflict_order_from(
+    installed_root: &Path,
+    game_root: &Path,
+    mod_order: &[String],
+) -> Result<ApplyGlobalConflictOrderPlan, String> {
+    let report = get_mod_conflict_report_from(installed_root)?;
+    let normalized_order = validate_proposed_global_conflict_order(&report, mod_order)?;
+    if report.conflict_file_entries.is_empty() || normalized_order.is_empty() {
+        return Ok(ApplyGlobalConflictOrderPlan {
+            conflict_mod_count: 0,
+            conflict_file_count: 0,
+            changed_file_count: 0,
+            requires_overwrite_confirmation: false,
+            warnings: Vec::new(),
+            message: "当前没有需要处理的冲突文件。".to_string(),
+        });
+    }
+
+    let deployed_index = deployed_file_index(installed_root)?;
+    let mut changed_file_count = 0usize;
+    let mut requires_overwrite_confirmation = false;
+    let mut warnings = Vec::new();
+
+    for entry in &report.conflict_file_entries {
+        let Some(winner_mod_id) =
+            winner_from_global_order(&normalized_order, &entry.participant_mod_ids)
+        else {
+            continue;
+        };
+        let target_path = game_root.join(relative_string_to_path(&entry.deploy_relative_path)?);
+        let key = deployment_key(&target_path);
+        let current_owner = deployed_index.get(&key).map(String::as_str);
+
+        if target_path.exists() && current_owner == Some(winner_mod_id) {
+            continue;
+        }
+
+        changed_file_count += 1;
+        if target_path.exists() && current_owner.is_none() {
+            requires_overwrite_confirmation = true;
+            warnings.push(format!(
+                "目标文件已存在，但未记录为 Acumod 管理的文件：{}",
+                target_path.display()
+            ));
+        }
+    }
+
+    let conflict_file_count = report.conflict_file_entries.len();
+    let message = if changed_file_count == 0 {
+        format!(
+            "将保存 {} 个冲突 MOD 的优先级顺序（游戏目录中 {conflict_file_count} 个冲突文件已是最新胜出版本，无需重拷）。",
+            normalized_order.len()
+        )
+    } else {
+        format!("应用新优先级将增量更新 {changed_file_count} / {conflict_file_count} 个冲突文件。")
+    };
+
+    Ok(ApplyGlobalConflictOrderPlan {
+        conflict_mod_count: normalized_order.len(),
+        conflict_file_count,
+        changed_file_count,
+        requires_overwrite_confirmation,
+        warnings,
+        message,
+    })
+}
+
+fn apply_global_conflict_order_from_with_progress(
+    installed_root: &Path,
+    game_root: &Path,
+    mod_order: &[String],
+    confirm_overwrite: bool,
+    progress: &OperationReporter,
+) -> Result<(ApplyGlobalConflictOrderResult, Vec<String>), String> {
+    progress.report("正在分析全局冲突优先级", 0, None, None);
+    let plan = preview_apply_global_conflict_order_from(installed_root, game_root, mod_order)?;
+    if plan.requires_overwrite_confirmation && !confirm_overwrite {
+        return Err(
+            "Applying global conflict priority requires overwrite confirmation.".to_string(),
+        );
+    }
+
+    let report = get_mod_conflict_report_from(installed_root)?;
+    let normalized_order = validate_proposed_global_conflict_order(&report, mod_order)?;
+
+    // 1. 始终持久化新的全局冲突顺序并投影到各冲突组，保证重开应用或 AcuAI 读取一致。
+    let mut store = read_conflict_order_store(installed_root)?;
+    project_global_order_to_groups(&mut store, &report.groups, &normalized_order);
+    save_conflict_order_store(installed_root, &store)?;
+
+    if report.conflict_file_entries.is_empty() || normalized_order.is_empty() {
+        return Ok((
+            ApplyGlobalConflictOrderResult {
+                applied_file_count: 0,
+                unchanged_file_count: 0,
+                warnings: plan.warnings,
+                message: "当前没有需要处理的冲突文件。".to_string(),
+            },
+            Vec::new(),
+        ));
+    }
+
+    // 2. 筛选真正发生胜出者变化（或目标文件缺失）的冲突路径，跳过无需重拷的文件。
+    let deployed_index = deployed_file_index(installed_root)?;
+    let mut pending_updates: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut involved_mod_ids: HashSet<String> = HashSet::new();
+    let mut unchanged_file_count = 0usize;
+
+    for entry in &report.conflict_file_entries {
+        let Some(winner_mod_id) =
+            winner_from_global_order(&normalized_order, &entry.participant_mod_ids)
+        else {
+            continue;
+        };
+        let target_path = game_root.join(relative_string_to_path(&entry.deploy_relative_path)?);
+        let key = deployment_key(&target_path);
+        let current_owner = deployed_index.get(&key).map(String::as_str);
+
+        if target_path.exists() && current_owner == Some(winner_mod_id) {
+            unchanged_file_count += 1;
+            continue;
+        }
+
+        involved_mod_ids.insert(winner_mod_id.to_string());
+        for pid in &entry.participant_mod_ids {
+            involved_mod_ids.insert(pid.clone());
+        }
+        if let Some(prev_owner) = current_owner {
+            involved_mod_ids.insert(prev_owner.to_string());
+        }
+        pending_updates.push((
+            entry.deploy_relative_path.clone(),
+            winner_mod_id.to_string(),
+            target_path,
+        ));
+    }
+
+    if pending_updates.is_empty() {
+        return Ok((
+            ApplyGlobalConflictOrderResult {
+                applied_file_count: 0,
+                unchanged_file_count,
+                warnings: plan.warnings,
+                message: format!(
+                    "已保存全局优先级顺序，游戏目录中的 {unchanged_file_count} 个冲突文件均已一致。"
+                ),
+            },
+            Vec::new(),
+        ));
+    }
+
+    let mut contexts = involved_mod_ids
+        .iter()
+        .map(|mod_id| load_installed_manifest(installed_root, mod_id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut effective_files_by_mod: HashMap<String, Vec<EffectiveInstalledModFile>> =
+        HashMap::new();
+    for context in &contexts {
+        effective_files_by_mod.insert(
+            context.manifest.id.clone(),
+            effective_installed_files_for_context(context)?,
+        );
+    }
+
+    let deployed_at = unix_seconds_now()?;
+    let total_updates = pending_updates.len();
+    let mut applied_file_count = 0usize;
+    let mut modified_mod_ids = HashSet::new();
+
+    progress.report("正在应用全局冲突优先级", 0, Some(total_updates), None);
+
+    for (deploy_relative_path, winner_mod_id, target_path) in &pending_updates {
+        let winner_index = contexts
+            .iter()
+            .position(|context| context.manifest.id == *winner_mod_id)
+            .ok_or_else(|| format!("未找到冲突胜出 MOD：{winner_mod_id}"))?;
+        let path_key = conflict_path_key(deploy_relative_path);
+        let source_file = effective_files_by_mod
+            .get(winner_mod_id)
+            .and_then(|files| {
+                files
+                    .iter()
+                    .find(|file| conflict_path_key(&file.deploy_relative_path) == path_key)
+            })
+            .ok_or_else(|| {
+                format!("冲突胜出 MOD（{winner_mod_id}）不包含目标文件：{deploy_relative_path}")
+            })?;
+
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("无法创建部署目录 {}：{error}", parent.display()))?;
+        }
+        deploy_effective_file(&contexts[winner_index], source_file, target_path)?;
+
+        for context in &mut contexts {
+            let before = context.manifest.deployed_files.len();
+            context
+                .manifest
+                .deployed_files
+                .retain(|file| conflict_path_key(&file.deploy_relative_path) != path_key);
+            if context.manifest.deployed_files.len() != before {
+                modified_mod_ids.insert(context.manifest.id.clone());
+            }
+            if context.manifest.id == *winner_mod_id {
+                context.manifest.deployed_files.push(DeployedModFile {
+                    deploy_relative_path: deploy_relative_path.clone(),
+                    deployed_path: path_to_string(target_path),
+                    deployed_at_unix_seconds: deployed_at,
+                    deployment_origin: DeploymentOrigin::Copied,
+                    is_adopted: false,
+                });
+                modified_mod_ids.insert(context.manifest.id.clone());
+            }
+        }
+
+        applied_file_count += 1;
+        progress.report(
+            "正在应用全局冲突优先级",
+            applied_file_count,
+            Some(total_updates),
+            Some(deploy_relative_path.clone()),
+        );
+    }
+
+    let modified_contexts = contexts
+        .iter()
+        .filter(|context| modified_mod_ids.contains(&context.manifest.id))
+        .collect::<Vec<_>>();
+    progress.report(
+        "正在保存冲突部署记录",
+        0,
+        Some(modified_contexts.len()),
+        None,
+    );
+    for (index, context) in modified_contexts.iter().enumerate() {
+        save_manifest(&context.manifest_path, &context.manifest)?;
+        progress.report(
+            "正在保存冲突部署记录",
+            index + 1,
+            Some(modified_contexts.len()),
+            Some(manifest_display_name(&context.manifest)),
+        );
+    }
+
+    let changed_mod_ids = modified_mod_ids.into_iter().collect::<Vec<_>>();
+    Ok((
+        ApplyGlobalConflictOrderResult {
+            applied_file_count,
+            unchanged_file_count,
+            warnings: plan.warnings,
+            message: format!(
+                "已按新的全局优先级更新 {applied_file_count} 个冲突文件（跳过 {unchanged_file_count} 个未变化文件）。"
+            ),
+        },
+        changed_mod_ids,
+    ))
+}
+
 fn load_conflict_group_contexts(
     installed_root: &Path,
     group: &ModConflictGroup,
@@ -6403,6 +7366,7 @@ fn build_mod_conflict_report(
         let stored_order = store
             .orders
             .get(&group_id)
+            .or_else(|| (!store.global_order.is_empty()).then_some(&store.global_order))
             .or_else(|| find_best_stored_order(store, &participant_ids));
         sort_participants_by_conflict_order(&mut participants, stored_order);
         let enabled_participant_count = participants
@@ -6452,6 +7416,9 @@ fn build_mod_conflict_report(
 
     let conflict_count = groups.len();
     let conflict_file_count = conflict_paths.len();
+    let global_priority_order = build_global_priority_order(&groups, store);
+    let conflict_file_entries =
+        build_conflict_file_entries(&conflict_paths, &global_priority_order);
     let message = if conflict_count == 0 {
         "No conflicting MOD groups were found.".to_string()
     } else {
@@ -6462,6 +7429,8 @@ fn build_mod_conflict_report(
         conflict_count,
         conflict_file_count,
         groups,
+        global_priority_order,
+        conflict_file_entries,
         warnings: Vec::new(),
         message,
     })
@@ -6522,6 +7491,7 @@ fn build_mod_conflict_report_from_workspace_index(
         let stored_order = store
             .orders
             .get(&group_id)
+            .or_else(|| (!store.global_order.is_empty()).then_some(&store.global_order))
             .or_else(|| find_best_stored_order(store, &participant_ids));
         sort_participants_by_conflict_order(&mut participants, stored_order);
         let conflict_files = conflict_paths
@@ -6561,6 +7531,9 @@ fn build_mod_conflict_report_from_workspace_index(
     });
     let conflict_count = groups.len();
     let conflict_file_count = conflict_paths.len();
+    let global_priority_order = build_global_priority_order(&groups, store);
+    let conflict_file_entries =
+        build_conflict_file_entries(&conflict_paths, &global_priority_order);
     let message = if conflict_count == 0 {
         "未发现已启用 MOD 之间的文件冲突。".to_string()
     } else {
@@ -6571,8 +7544,133 @@ fn build_mod_conflict_report_from_workspace_index(
         conflict_count,
         conflict_file_count,
         groups,
+        global_priority_order,
+        conflict_file_entries,
         warnings: Vec::new(),
         message,
+    }
+}
+
+/// 汇总所有涉及冲突的已启用 MOD 的全局优先级顺序：
+/// 优先沿用已持久化的 `store.global_order`，未收录项按各冲突组当前顺序追加（无缝兼容旧版按组存储）。
+fn build_global_priority_order(
+    groups: &[ModConflictGroup],
+    store: &ConflictOrderStore,
+) -> Vec<String> {
+    let mut active_ids = HashSet::new();
+    let mut fallback_order = Vec::new();
+    for group in groups {
+        for participant in &group.participants {
+            if active_ids.insert(participant.mod_id.clone()) {
+                fallback_order.push(participant.mod_id.clone());
+            }
+        }
+    }
+
+    let mut result = Vec::with_capacity(active_ids.len());
+    let mut placed = HashSet::new();
+    for mod_id in &store.global_order {
+        if active_ids.contains(mod_id) && placed.insert(mod_id.clone()) {
+            result.push(mod_id.clone());
+        }
+    }
+    for mod_id in fallback_order {
+        if placed.insert(mod_id.clone()) {
+            result.push(mod_id);
+        }
+    }
+    result
+}
+
+/// 生成每条冲突文件的竞争 MOD 列表（按全局优先级从高到低）及当前胜出 MOD。
+fn build_conflict_file_entries(
+    conflict_paths: &[ConflictPathGroup],
+    global_priority_order: &[String],
+) -> Vec<ModConflictFileEntry> {
+    let rank_by_id = global_priority_order
+        .iter()
+        .enumerate()
+        .map(|(index, mod_id)| (mod_id.as_str(), index))
+        .collect::<HashMap<_, _>>();
+
+    conflict_paths
+        .iter()
+        .filter_map(|path| {
+            let mut participants = path.participant_ids.clone();
+            participants.sort_by(|left, right| {
+                rank_by_id
+                    .get(left.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+                    .cmp(
+                        &rank_by_id
+                            .get(right.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX),
+                    )
+                    .then_with(|| left.cmp(right))
+            });
+            let winner_mod_id = participants.first()?.clone();
+            Some(ModConflictFileEntry {
+                deploy_relative_path: path.deploy_relative_path.clone(),
+                participant_mod_ids: participants,
+                winner_mod_id,
+            })
+        })
+        .collect()
+}
+
+/// 当旧版按组接口（如 AcuAI 计划）修改某冲突组顺序时，原地同步其在 `global_order` 中的相对先后。
+fn sync_global_order_from_group_order(store: &mut ConflictOrderStore, group_order: &[String]) {
+    let group_set = group_order.iter().cloned().collect::<HashSet<_>>();
+    let mut positions = store
+        .global_order
+        .iter()
+        .enumerate()
+        .filter_map(|(index, mod_id)| group_set.contains(mod_id).then_some(index))
+        .collect::<Vec<_>>();
+    if positions.len() == group_order.len() {
+        positions.sort_unstable();
+        for (slot, mod_id) in positions.into_iter().zip(group_order.iter()) {
+            store.global_order[slot] = mod_id.clone();
+        }
+        return;
+    }
+    // 若部分成员尚未进入 global_order，保留其余项位置并按新组顺序追加。
+    store
+        .global_order
+        .retain(|mod_id| !group_set.contains(mod_id));
+    store.global_order.extend(group_order.iter().cloned());
+}
+
+/// 将新的全局优先级顺序持久化并投影回每个当前冲突组，确保全局视图与按组兼容接口完全一致。
+fn project_global_order_to_groups(
+    store: &mut ConflictOrderStore,
+    groups: &[ModConflictGroup],
+    global_order: &[String],
+) {
+    let active_set = global_order.iter().cloned().collect::<HashSet<_>>();
+    let mut next_global = global_order.to_vec();
+    for existing_id in &store.global_order {
+        if !active_set.contains(existing_id) {
+            next_global.push(existing_id.clone());
+        }
+    }
+    store.global_order = next_global;
+
+    let rank_by_id = global_order
+        .iter()
+        .enumerate()
+        .map(|(index, mod_id)| (mod_id.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    for group in groups {
+        let mut group_ids = group
+            .participants
+            .iter()
+            .map(|p| p.mod_id.clone())
+            .collect::<Vec<_>>();
+        group_ids.sort_by_key(|id| rank_by_id.get(id.as_str()).copied().unwrap_or(usize::MAX));
+        store.orders.insert(group.group_id.clone(), group_ids);
     }
 }
 
@@ -6919,6 +8017,9 @@ fn record_enabled_mod_conflict_order(
     }
 
     if changed {
+        // 新启用且产生冲突的 MOD 同步置顶到全局优先级，维持「后启用者默认优先」的既有直觉。
+        store.global_order.retain(|mod_id| mod_id != enabled_mod_id);
+        store.global_order.insert(0, enabled_mod_id.to_string());
         save_conflict_order_store(installed_root, &store)?;
     }
 
@@ -8020,6 +9121,7 @@ fn read_conflict_order_store(installed_root: &Path) -> Result<ConflictOrderStore
         return Ok(ConflictOrderStore {
             schema_version: default_conflict_order_schema_version(),
             orders: HashMap::new(),
+            global_order: Vec::new(),
         });
     }
 
@@ -8507,6 +9609,9 @@ fn deploy_root_from_preview(
 
             Ok(DeployRoot::NativePcChild(child_name))
         }
+        "nativePC" if preview.detection_method == "splCSharpDirectory" => {
+            Ok(DeployRoot::NativePcNested("plugins/CSharp".to_string()))
+        }
         "nativePC" => Ok(DeployRoot::NativePc),
         other => Err(format!("Unknown deploy root from import preview: {other}")),
     }
@@ -8565,7 +9670,9 @@ fn depth_from(root: &Path, path: &Path) -> usize {
 
 fn deploy_root_label(deploy_root: &DeployRoot) -> &'static str {
     match deploy_root {
-        DeployRoot::NativePc | DeployRoot::NativePcChild(_) => "nativePC",
+        DeployRoot::NativePc | DeployRoot::NativePcChild(_) | DeployRoot::NativePcNested(_) => {
+            "nativePC"
+        }
         DeployRoot::GameRoot => "gameRoot",
     }
 }
@@ -9281,6 +10388,10 @@ fn remove_mod_from_conflict_orders(installed_root: &Path, mod_id: &str) -> Resul
     let original_group_count = store.orders.len();
     store.orders.retain(|_, order| !order.is_empty());
     changed |= original_group_count != store.orders.len();
+
+    let original_global_count = store.global_order.len();
+    store.global_order.retain(|id| id != mod_id);
+    changed |= original_global_count != store.global_order.len();
 
     if changed {
         save_conflict_order_store(installed_root, &store)?;
@@ -12591,6 +13702,298 @@ mod tests {
         let ctx_after_yes =
             load_installed_manifest(&paths.installed_path, &installed.mod_id).unwrap();
         assert_eq!(ctx_after_yes.manifest.model_remaps[0].target_id, target_1);
+
+        cleanup(root);
+    }
+
+    #[test]
+    fn global_conflict_order_applies_incrementally_and_syncs_winners() {
+        let root = temp_root("global_conflict_order");
+        let installed_root = root.join("installed");
+        let game_root = root.join("game");
+        fs::create_dir_all(&installed_root).unwrap();
+        fs::create_dir_all(&game_root).unwrap();
+
+        let mod_a_src = root.join("mod_a");
+        let mod_b_src = root.join("mod_b");
+        fs::create_dir_all(mod_a_src.join("nativePC/pl/f_equip/pl072_0000/body/mod")).unwrap();
+        fs::create_dir_all(mod_b_src.join("nativePC/pl/f_equip/pl072_0000/body/mod")).unwrap();
+        fs::write(
+            mod_a_src.join("nativePC/pl/f_equip/pl072_0000/body/mod/f_body072_0000.mod3"),
+            b"body-from-A",
+        )
+        .unwrap();
+        fs::write(
+            mod_b_src.join("nativePC/pl/f_equip/pl072_0000/body/mod/f_body072_0000.mod3"),
+            b"body-from-B",
+        )
+        .unwrap();
+
+        let mod_a =
+            install_mod_from_folder_into(root_to_string(&mod_a_src), false, &installed_root)
+                .unwrap();
+        let mod_b =
+            install_mod_from_folder_into(root_to_string(&mod_b_src), false, &installed_root)
+                .unwrap();
+        enable_mod_from(&installed_root, &game_root, &mod_a.mod_id, true).unwrap();
+        enable_mod_from(&installed_root, &game_root, &mod_b.mod_id, true).unwrap();
+
+        // 后启用的 B 默认优先于 A
+        let report_before = get_mod_conflict_report_from(&installed_root).unwrap();
+        assert_eq!(
+            report_before.global_priority_order,
+            vec![mod_b.mod_id.clone(), mod_a.mod_id.clone()]
+        );
+        assert_eq!(report_before.conflict_file_entries.len(), 1);
+        assert_eq!(
+            report_before.conflict_file_entries[0].winner_mod_id,
+            mod_b.mod_id
+        );
+
+        let target_file =
+            game_root.join("nativePC/pl/f_equip/pl072_0000/body/mod/f_body072_0000.mod3");
+        assert_eq!(fs::read(&target_file).unwrap(), b"body-from-B");
+
+        // 预览维持原顺序：无需重拷任何文件
+        let noop_plan = super::preview_apply_global_conflict_order_from(
+            &installed_root,
+            &game_root,
+            &[mod_b.mod_id.clone(), mod_a.mod_id.clone()],
+        )
+        .unwrap();
+        assert_eq!(noop_plan.changed_file_count, 0);
+
+        // 将 A 调整至 B 之上：预览应检测到 1 个文件需增量更新
+        let swap_order = vec![mod_a.mod_id.clone(), mod_b.mod_id.clone()];
+        let swap_plan = super::preview_apply_global_conflict_order_from(
+            &installed_root,
+            &game_root,
+            &swap_order,
+        )
+        .unwrap();
+        assert_eq!(swap_plan.changed_file_count, 1);
+
+        let (applied, changed_ids) = super::apply_global_conflict_order_from_with_progress(
+            &installed_root,
+            &game_root,
+            &swap_order,
+            false,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(applied.applied_file_count, 1);
+        assert_eq!(applied.unchanged_file_count, 0);
+        assert!(changed_ids.contains(&mod_a.mod_id));
+        assert_eq!(fs::read(&target_file).unwrap(), b"body-from-A");
+
+        // 再次读取冲突报告：全局顺序、按组顺序及文件胜出者均已同步为 A 优先
+        let report_after = get_mod_conflict_report_from(&installed_root).unwrap();
+        assert_eq!(report_after.global_priority_order, swap_order);
+        assert_eq!(
+            report_after.conflict_file_entries[0].winner_mod_id,
+            mod_a.mod_id
+        );
+        assert_eq!(report_after.groups[0].participants[0].mod_id, mod_a.mod_id);
+
+        cleanup(root);
+    }
+
+    #[test]
+    fn hot_remapping_enabled_mod_disables_restores_competitor_and_reenables_on_new_slot() {
+        let root = temp_root("hot_remap_enabled_mod");
+        let installed_root = root.join("installed");
+        let game_root = root.join("game");
+        fs::create_dir_all(&installed_root).unwrap();
+        fs::create_dir_all(&game_root).unwrap();
+
+        let mod_a_src = root.join("mod_a");
+        let mod_b_src = root.join("mod_b");
+        fs::create_dir_all(mod_a_src.join("nativePC/pl/f_equip/pl105_0000/body/mod")).unwrap();
+        fs::create_dir_all(mod_b_src.join("nativePC/pl/f_equip/pl105_0000/body/mod")).unwrap();
+        fs::write(
+            mod_a_src.join("nativePC/pl/f_equip/pl105_0000/body/mod/f_body105_0000.mod3"),
+            b"armor-A",
+        )
+        .unwrap();
+        fs::write(
+            mod_b_src.join("nativePC/pl/f_equip/pl105_0000/body/mod/f_body105_0000.mod3"),
+            b"armor-B",
+        )
+        .unwrap();
+
+        let mod_a =
+            install_mod_from_folder_into(root_to_string(&mod_a_src), false, &installed_root)
+                .unwrap();
+        let mod_b =
+            install_mod_from_folder_into(root_to_string(&mod_b_src), false, &installed_root)
+                .unwrap();
+        // 先启用 B，再启用 A（此时两者在 pl105_0000 上冲突，A 覆盖 B）
+        enable_mod_from(&installed_root, &game_root, &mod_b.mod_id, true).unwrap();
+        enable_mod_from(&installed_root, &game_root, &mod_a.mod_id, true).unwrap();
+
+        let old_slot_file =
+            game_root.join("nativePC/pl/f_equip/pl105_0000/body/mod/f_body105_0000.mod3");
+        assert_eq!(fs::read(&old_slot_file).unwrap(), b"armor-A");
+        assert_eq!(
+            get_mod_conflict_report_from(&installed_root)
+                .unwrap()
+                .conflict_file_count,
+            1
+        );
+
+        // 直接对启用状态的 A 执行改绑到 pl003_0000（无需手动先禁用）
+        let remap_result = super::apply_mod_remap_in_with_progress(
+            &installed_root,
+            Some(&game_root),
+            &mod_a.mod_id,
+            "armor:pl105_0000",
+            Some("armor:pl003_0000".to_string()),
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(remap_result.target_id.as_deref(), Some("armor:pl003_0000"));
+
+        // 验证：A 保持启用并部署到新槽位 pl003_0000；旧槽位 pl105_0000 自动恢复为 B；冲突归零
+        let ctx_a = load_installed_manifest(&installed_root, &mod_a.mod_id).unwrap();
+        assert!(ctx_a.manifest.enabled);
+        let new_slot_file =
+            game_root.join("nativePC/pl/f_equip/pl003_0000/body/mod/f_body003_0000.mod3");
+        assert_eq!(fs::read(&new_slot_file).unwrap(), b"armor-A");
+        assert_eq!(fs::read(&old_slot_file).unwrap(), b"armor-B");
+        assert_eq!(
+            get_mod_conflict_report_from(&installed_root)
+                .unwrap()
+                .conflict_file_count,
+            0
+        );
+
+        cleanup(root);
+    }
+
+    #[test]
+    fn surfaces_astera_loader_root_and_readme_extra_files_for_explicit_selection() {
+        let root = temp_root("astera_loader_extra_files");
+        let source = root.join("AsteraLoader-0.2.4");
+        let installed_root = root.join("installed");
+        write_file(&source.join("AsteraLoader.exe"));
+        write_file(&source.join("README.txt"));
+        write_file(&source.join("nativePC/AsteraLoader.dll"));
+        write_file(&source.join("nativePC/plugins/stracker_compat/stracker_compat.dll"));
+
+        let preview = super::preview_mod_import_with_progress(
+            root_to_string(&source),
+            false,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(preview.status, "ready");
+        assert!(preview.requires_extra_files_confirmation);
+        assert_eq!(preview.file_count, 2);
+        assert_eq!(preview.extra_files.len(), 2);
+
+        let exe_extra = preview
+            .extra_files
+            .iter()
+            .find(|f| f.deploy_relative_path == "AsteraLoader.exe")
+            .unwrap();
+        assert_eq!(exe_extra.category, "gameRootLoader");
+        assert!(exe_extra.default_selected);
+
+        let readme_extra = preview
+            .extra_files
+            .iter()
+            .find(|f| f.deploy_relative_path == "README.txt")
+            .unwrap();
+        assert_eq!(readme_extra.category, "nonGameExtra");
+        assert!(!readme_extra.default_selected);
+
+        // 用户勾选 AsteraLoader.exe、不勾选 README.txt：应安装 3 个文件且包含游戏根目录 AsteraLoader.exe
+        let installed = super::install_mod_from_folder_into_with_duplicate_name_check(
+            root_to_string(&source),
+            false,
+            &installed_root,
+            None,
+            None,
+            true,
+            Some(std::slice::from_ref(&exe_extra.source_path)),
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(installed.file_count, 3);
+        assert!(installed
+            .files
+            .iter()
+            .any(|f| f.deploy_relative_path == "AsteraLoader.exe"));
+        assert!(!installed
+            .files
+            .iter()
+            .any(|f| f.deploy_relative_path == "README.txt"));
+
+        cleanup(root);
+    }
+
+    #[test]
+    fn recognizes_spl_csharp_directory_and_preserves_multi_depth_branches() {
+        let spl_root = temp_root("spl_csharp_mod");
+        write_file(&spl_root.join("CSharp/MyMod/MyMod.dll"));
+        write_file(&spl_root.join("README.md"));
+        let spl_preview = super::preview_mod_import_with_progress(
+            root_to_string(&spl_root),
+            false,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(spl_preview.status, "ready");
+        assert_eq!(spl_preview.detection_method, "splCSharpDirectory");
+        assert_eq!(
+            spl_preview.files[0].deploy_relative_path,
+            "nativePC/plugins/CSharp/MyMod/MyMod.dll"
+        );
+        assert!(spl_preview.requires_extra_files_confirmation);
+        assert_eq!(spl_preview.extra_files[0].deploy_relative_path, "README.md");
+
+        let multi_depth = temp_root("multi_depth_branches");
+        write_file(&multi_depth.join("main/nativePC/pl/f_equip/pl072_0000/body/mod/a.mod3"));
+        write_file(
+            &multi_depth.join("optional/no_cape/nativePC/pl/f_equip/pl072_0000/body/mod/b.mod3"),
+        );
+        let branch_preview = super::preview_mod_import_with_progress(
+            root_to_string(&multi_depth),
+            false,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(branch_preview.status, "ambiguous");
+        assert_eq!(branch_preview.candidates.len(), 2);
+
+        cleanup(spl_root);
+        cleanup(multi_depth);
+    }
+
+    #[test]
+    fn astera_loader_plugins_alongside_native_pc_stays_single_mod_not_branch_group() {
+        let root = temp_root("cmfm_astera_and_nativepc");
+        write_file(&root.join("AsteraLoader/plugins/CMFM/cmfm.dll"));
+        write_file(&root.join("AsteraLoader/plugins/CMFM/config.json"));
+        write_file(&root.join("nativePC/common/equip/cmfm.bin"));
+
+        let preview = super::preview_mod_import_with_progress(
+            root_to_string(&root),
+            false,
+            &OperationReporter::default(),
+        )
+        .unwrap();
+        assert_eq!(preview.status, "ready");
+        assert!(preview.candidates.is_empty());
+        assert_eq!(preview.file_count, 1);
+        assert!(preview.requires_extra_files_confirmation);
+        assert_eq!(preview.extra_files.len(), 2);
+        assert!(preview.extra_files.iter().all(|f| {
+            f.category == "gameRootLoader"
+                && f.default_selected
+                && f.deploy_relative_path
+                    .starts_with("AsteraLoader/plugins/CMFM/")
+        }));
 
         cleanup(root);
     }

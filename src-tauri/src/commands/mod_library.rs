@@ -1,15 +1,15 @@
 use crate::operations::run_blocking_operation;
 use crate::services::legacy_box::{self, LegacyBoxImportResult, LegacyBoxScan};
 use crate::services::mod_library::{
-    self, ApplyConflictOrderPlan, ApplyConflictOrderResult, BatchModAction,
-    BatchModOperationResult, InstalledModList, ModArchiveImportOutcome, ModBranchGroup,
-    ModBranchImportResult, ModBranchImportSelection, ModCategory, ModCategoryAssignment,
-    ModCategoryBatchUpdateResult, ModCategoryDeleteResult, ModCategoryList, ModConflictMoveResult,
-    ModConflictReport, ModDeploymentPlan, ModDeploymentResult, ModDisablePlan, ModImportPreview,
-    ModInstallResult, ModLibraryOrderResult, ModLibraryStatus, ModMetadataPatch,
-    ModMetadataUpdateResult, ModPreset, ModPresetApplyPlan, ModPresetApplyResult,
-    ModRemapApplyResult, ModRemapDetails, ModRemapPlan, ModUninstallPlan, ModUninstallResult,
-    ModWorkspaceSnapshot, RestoreAllPlan, RestoreAllResult,
+    self, ApplyConflictOrderPlan, ApplyConflictOrderResult, ApplyGlobalConflictOrderPlan,
+    ApplyGlobalConflictOrderResult, BatchModAction, BatchModOperationResult, InstalledModList,
+    ModArchiveImportOutcome, ModBranchGroup, ModBranchImportResult, ModBranchImportSelection,
+    ModCategory, ModCategoryAssignment, ModCategoryBatchUpdateResult, ModCategoryDeleteResult,
+    ModCategoryList, ModConflictMoveResult, ModConflictReport, ModDeploymentPlan,
+    ModDeploymentResult, ModDisablePlan, ModImportPreview, ModInstallResult, ModLibraryOrderResult,
+    ModLibraryStatus, ModMetadataPatch, ModMetadataUpdateResult, ModPreset, ModPresetApplyPlan,
+    ModPresetApplyResult, ModRemapApplyResult, ModRemapDetails, ModRemapPlan, ModUninstallPlan,
+    ModUninstallResult, ModWorkspaceSnapshot, RestoreAllPlan, RestoreAllResult,
 };
 use crate::services::mod_state_sync::ModStateSyncResult;
 
@@ -222,12 +222,15 @@ pub async fn preview_mod_import(
     .await
 }
 
+/// 从本地文件夹或压缩包解包暂存目录导入 MOD，并按用户勾选合入额外外层文件。
 #[tauri::command]
 pub async fn install_mod_from_folder(
     app: tauri::AppHandle,
     path: String,
     allow_game_root: bool,
     preferred_name: Option<String>,
+    included_extra_source_paths: Option<Vec<String>>,
+    original_source_path: Option<String>,
 ) -> Result<ModInstallResult, String> {
     let worker_app = app.clone();
     run_blocking_operation(app, "importFolder", "正在导入 MOD", move |progress| {
@@ -236,6 +239,8 @@ pub async fn install_mod_from_folder(
             path,
             allow_game_root,
             preferred_name,
+            included_extra_source_paths,
+            original_source_path,
             &progress,
         )
     })
@@ -817,6 +822,49 @@ pub async fn apply_conflict_order(
             mod_library::apply_conflict_order_with_progress(
                 &worker_app,
                 group_id,
+                confirm_overwrite,
+                &progress,
+            )
+        },
+    )
+    .await
+}
+
+/// 预览按全局冲突 MOD 优先级增量应用后的变更文件数量与覆写风险。
+#[tauri::command]
+pub async fn preview_apply_global_conflict_order(
+    app: tauri::AppHandle,
+    mod_order: Vec<String>,
+) -> Result<ApplyGlobalConflictOrderPlan, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "globalConflictPreview",
+        "正在检查全局冲突优先级",
+        move |progress| {
+            progress.report("正在对比游戏目录冲突文件", 0, None, None);
+            mod_library::preview_apply_global_conflict_order(&worker_app, mod_order)
+        },
+    )
+    .await
+}
+
+/// 保存全局冲突 MOD 优先级并仅增量同步归属发生变化的冲突文件到游戏目录。
+#[tauri::command]
+pub async fn apply_global_conflict_order(
+    app: tauri::AppHandle,
+    mod_order: Vec<String>,
+    confirm_overwrite: bool,
+) -> Result<ApplyGlobalConflictOrderResult, String> {
+    let worker_app = app.clone();
+    run_blocking_operation(
+        app,
+        "globalConflictApply",
+        "正在应用全局冲突优先级",
+        move |progress| {
+            mod_library::apply_global_conflict_order_with_progress(
+                &worker_app,
+                mod_order,
                 confirm_overwrite,
                 &progress,
             )

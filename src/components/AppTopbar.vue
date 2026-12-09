@@ -18,11 +18,11 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
   },
   import: {
     title: "导入 MOD",
-    description: "识别文件夹或压缩包后再写入本地 MOD 库。",
+    description: "可直接拖动压缩包或文件夹到窗口内安装 MOD，也可在下方手动选择导入。",
   },
   conflicts: {
     title: "冲突管理",
-    description: "调整已启用 MOD 的覆盖顺序。",
+    description: "按全局优先级排序冲突 MOD，并查看每个冲突位置与文件生效归属。",
   },
   appearance: {
     title: "外观预览",

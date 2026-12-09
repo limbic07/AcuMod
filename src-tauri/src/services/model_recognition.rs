@@ -892,32 +892,172 @@ fn add_plugin_matches(
     replacements: &mut Vec<ModelReplacement>,
     normalized_files: &[(String, String)],
 ) {
-    let mut matched_files = normalized_files
-        .iter()
-        .filter(|(normalized, _)| {
-            nativepc_relative_directory(normalized)
-                .is_some_and(|directory| directory_starts_with_path(directory, "plugins"))
-        })
-        .map(|(_, original)| original.clone())
-        .collect::<Vec<_>>();
-    if matched_files.is_empty() {
-        return;
+    let mut astera_loader_files = Vec::new();
+    let mut astera_plugin_files = Vec::new();
+    let mut spl_core_files = Vec::new();
+    let mut spl_plugin_files = Vec::new();
+    let mut stracker_loader_files = Vec::new();
+    let mut generic_plugin_files = Vec::new();
+
+    for (normalized, original) in normalized_files {
+        let trimmed = normalized.trim_start_matches('/');
+        let file_name = trimmed.rsplit('/').next().unwrap_or(trimmed);
+
+        // 1a. AsteraLoader 专属插件/MOD（位于 AsteraLoader/plugins/* 或 AsteraLoader/mods/*）
+        if trimmed.starts_with("asteraloader/plugins/") || trimmed.starts_with("asteraloader/mods/")
+        {
+            astera_plugin_files.push(original.clone());
+            continue;
+        }
+
+        // 1b. AsteraLoader 加载器本体（含根目录 AsteraLoader.exe / AsteraLoader/* 及 nativePC/AsteraLoader.dll / stracker_compat）
+        if file_name == "asteraloader.exe"
+            || file_name == "asteraloader.dll"
+            || file_name == "asteraloader.toml"
+            || file_name == "asteraloader.json"
+            || file_name == "stracker_compat.dll"
+            || trimmed.starts_with("asteraloader/")
+            || trimmed.contains("/stracker_compat/")
+        {
+            astera_loader_files.push(original.clone());
+            continue;
+        }
+
+        // 2. SharpPluginLoader (SPL) 框架本体（游戏根目录 winmm.dll、SharpPluginLoader*、nativePC/plugins/CSharp/Loader/*）
+        if file_name == "winmm.dll"
+            || file_name.starts_with("sharppluginloader")
+            || trimmed.starts_with("nativepc/plugins/csharp/loader/")
+            || trimmed.starts_with("plugins/csharp/loader/")
+        {
+            spl_core_files.push(original.clone());
+            continue;
+        }
+
+        // 3. SharpPluginLoader (SPL) C# 插件（位于 nativePC/plugins/CSharp/ 下，非 Loader 框架本身）
+        if trimmed.starts_with("nativepc/plugins/csharp/") || trimmed.starts_with("plugins/csharp/")
+        {
+            spl_plugin_files.push(original.clone());
+            continue;
+        }
+
+        // 4. Stracker's Loader 根目录核心文件
+        if matches!(
+            trimmed,
+            "loader.dll" | "dtdata.dll" | "loader-config.json" | "dinput8.dll"
+        ) {
+            stracker_loader_files.push(original.clone());
+            continue;
+        }
+
+        // 5. 常规 nativePC/plugins 原生插件
+        if nativepc_relative_directory(normalized)
+            .is_some_and(|directory| directory_starts_with_path(directory, "plugins"))
+        {
+            generic_plugin_files.push(original.clone());
+        }
     }
 
-    sort_and_deduplicate(&mut matched_files);
-    replacements.push(ModelReplacement {
-        model_kind: "plugin".to_string(),
-        sub_kind: "插件".to_string(),
-        model_part: "pluginFiles".to_string(),
-        model_id: "nativePC/plugins".to_string(),
-        game_ids: Vec::new(),
-        variant_ids: Vec::new(),
-        display_names: vec!["插件".to_string()],
-        affected_parts: Vec::new(),
-        associations: Vec::new(),
-        matched_files,
-        recognition_source: "pathPattern".to_string(),
-    });
+    if !astera_loader_files.is_empty() {
+        sort_and_deduplicate(&mut astera_loader_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "加载器".to_string(),
+            model_part: "loader".to_string(),
+            model_id: "AsteraLoader".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["AsteraLoader 加载器".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: astera_loader_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
+
+    if !astera_plugin_files.is_empty() {
+        sort_and_deduplicate(&mut astera_plugin_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "AsteraLoader 插件".to_string(),
+            model_part: "astera_plugin".to_string(),
+            model_id: "AsteraLoader/plugins".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["AsteraLoader 插件".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: astera_plugin_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
+
+    if !spl_core_files.is_empty() {
+        sort_and_deduplicate(&mut spl_core_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "加载器".to_string(),
+            model_part: "loader".to_string(),
+            model_id: "SharpPluginLoader".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["SharpPluginLoader (SPL)".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: spl_core_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
+
+    if !spl_plugin_files.is_empty() {
+        sort_and_deduplicate(&mut spl_plugin_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "SPL 插件".to_string(),
+            model_part: "splPlugin".to_string(),
+            model_id: "nativePC/plugins/CSharp".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["SPL (C#) 插件".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: spl_plugin_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
+
+    if !stracker_loader_files.is_empty() {
+        sort_and_deduplicate(&mut stracker_loader_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "加载器".to_string(),
+            model_part: "loader".to_string(),
+            model_id: "StrackersLoader".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["Stracker's Loader".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: stracker_loader_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
+
+    if !generic_plugin_files.is_empty() {
+        sort_and_deduplicate(&mut generic_plugin_files);
+        replacements.push(ModelReplacement {
+            model_kind: "plugin".to_string(),
+            sub_kind: "插件".to_string(),
+            model_part: "pluginFiles".to_string(),
+            model_id: "nativePC/plugins".to_string(),
+            game_ids: Vec::new(),
+            variant_ids: Vec::new(),
+            display_names: vec!["插件".to_string()],
+            affected_parts: Vec::new(),
+            associations: Vec::new(),
+            matched_files: generic_plugin_files,
+            recognition_source: "pathPattern".to_string(),
+        });
+    }
 }
 
 fn merge_armor_set_matches(replacements: &mut Vec<ModelReplacement>) {
@@ -1723,5 +1863,31 @@ mod tests {
         let replacements = recognize_model_replacements(&paths).unwrap();
 
         assert!(replacements.is_empty());
+    }
+
+    #[test]
+    fn recognizes_astera_loader_spl_core_and_spl_csharp_plugins() {
+        let astera_paths = vec![
+            "AsteraLoader.exe".to_string(),
+            "nativePC/AsteraLoader.dll".to_string(),
+            "nativePC/plugins/stracker_compat/stracker_compat.dll".to_string(),
+        ];
+        let astera_reps = recognize_model_replacements(&astera_paths).unwrap();
+        assert!(astera_reps
+            .iter()
+            .any(|r| r.model_kind == "plugin" && r.model_id == "AsteraLoader"));
+
+        let spl_paths = vec![
+            "winmm.dll".to_string(),
+            "nativePC/plugins/CSharp/Loader/SharpPluginLoader.Core.dll".to_string(),
+            "nativePC/plugins/CSharp/MyCustomMod/MyCustomMod.dll".to_string(),
+        ];
+        let spl_reps = recognize_model_replacements(&spl_paths).unwrap();
+        assert!(spl_reps
+            .iter()
+            .any(|r| r.model_kind == "plugin" && r.model_id == "SharpPluginLoader"));
+        assert!(spl_reps
+            .iter()
+            .any(|r| r.model_kind == "plugin" && r.sub_kind == "SPL 插件"));
     }
 }

@@ -618,9 +618,6 @@ pub(crate) fn create_model_remap_plan(
     target_id: Option<String>,
 ) -> Result<AgentActionPlan, String> {
     let details = mod_library::get_mod_remap_details(app, mod_id.clone())?;
-    if details.enabled {
-        return Err("模型改绑前必须先禁用该 MOD。".to_string());
-    }
     let group = details
         .groups
         .iter()
@@ -638,14 +635,22 @@ pub(crate) fn create_model_remap_plan(
         name: details.name,
         detail,
     };
+    let summary = if details.enabled {
+        format!(
+            "将自动临时禁用旧槽位、修改“{}”分组改绑配置并重新启用，涉及 {} 个有效部署路径。",
+            group.sub_kind, preview.changed_file_count
+        )
+    } else {
+        format!(
+            "将修改“{}”分组的改绑配置（仅更新清单，不改写本地库原文件），涉及 {} 个有效部署路径。",
+            group.sub_kind, preview.changed_file_count
+        )
+    };
     let plan = build_stored_plan(
         app,
         "修改替换模型".to_string(),
         "modelRemap",
-        format!(
-            "将修改“{}”分组的改绑配置（仅更新清单，不改写本地库原文件），涉及 {} 个有效部署路径。",
-            group.sub_kind, preview.changed_file_count
-        ),
+        summary,
         vec![target],
         preview.warnings,
         false,

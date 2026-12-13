@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { OperationProgress } from "../api/operations";
+import { l, localizeBackendText } from "../i18n";
 
 const props = defineProps<{
   operation: OperationProgress | null;
@@ -30,7 +31,9 @@ const elapsedLabel = computed(() => {
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
 
-  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
+  return minutes > 0
+    ? l(`${minutes} 分 ${seconds} 秒`, `${minutes}m ${seconds}s`)
+    : l(`${seconds} 秒`, `${seconds}s`);
 });
 </script>
 
@@ -48,8 +51,8 @@ const elapsedLabel = computed(() => {
     <template v-if="operation">
       <div class="operation-copy">
         <span class="status-indicator running" aria-hidden="true"></span>
-        <strong>{{ operation.title }}</strong>
-        <span>{{ operation.phase }}</span>
+        <strong>{{ localizeBackendText(operation.title) }}</strong>
+        <span>{{ localizeBackendText(operation.phase) }}</span>
         <small v-if="operation.currentItem" :title="operation.currentItem">
           {{ operation.currentItem }}
         </small>
@@ -73,14 +76,14 @@ const elapsedLabel = computed(() => {
           :class="noticeKind === 'error' ? 'error' : 'info'"
           aria-hidden="true"
         ></span>
-        <span class="notice-message" :title="noticeText">{{ noticeText }}</span>
+        <span class="notice-message" :title="localizeBackendText(noticeText)">{{ localizeBackendText(noticeText) }}</span>
       </div>
 
       <button
         type="button"
         class="dismiss-notice"
-        title="恢复默认统计显示"
-        aria-label="关闭提示"
+        :title="l('恢复默认统计显示', 'Restore default summary')"
+        :aria-label="l('关闭提示', 'Dismiss notice')"
         @click="$emit('dismissNotice')"
       >
         ×

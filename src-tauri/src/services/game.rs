@@ -6,7 +6,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::storage::config::{self, GameTextLanguage};
+use crate::storage::config::{self, GameTextLanguage, UiLanguage};
 
 const MHW_EXECUTABLE: &str = "MonsterHunterWorld.exe";
 const MHW_STEAM_FOLDER: &str = "Monster Hunter World";
@@ -30,6 +30,13 @@ pub struct GameTextSettings {
     pub language: GameTextLanguage,
 }
 
+/// Acumod 界面语言设置 DTO。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiLanguageSettings {
+    pub language: UiLanguage,
+}
+
 pub fn get_game_text_settings(app: &tauri::AppHandle) -> Result<GameTextSettings, String> {
     Ok(GameTextSettings {
         language: config::load(app)?.game_text_language,
@@ -44,6 +51,24 @@ pub fn save_game_text_language(
     app_config.game_text_language = language;
     config::save(app, &app_config)?;
     Ok(GameTextSettings { language })
+}
+
+/// 读取已保存的 Acumod 界面语言。
+pub fn get_ui_language_settings(app: &tauri::AppHandle) -> Result<UiLanguageSettings, String> {
+    Ok(UiLanguageSettings {
+        language: config::load(app)?.ui_language,
+    })
+}
+
+/// 保存 Acumod 界面语言到 config.json。
+pub fn save_ui_language(
+    app: &tauri::AppHandle,
+    language: UiLanguage,
+) -> Result<UiLanguageSettings, String> {
+    let mut app_config = config::load(app)?;
+    app_config.ui_language = language;
+    config::save(app, &app_config)?;
+    Ok(UiLanguageSettings { language })
 }
 
 pub fn get_game_directory_status(app: &tauri::AppHandle) -> Result<GameDirectoryStatus, String> {

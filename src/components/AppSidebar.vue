@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 export type WorkspaceView = "library" | "conflicts" | "appearance" | "agent" | "settings";
@@ -35,17 +36,17 @@ defineEmits<{
       :class="{ active: isImportModalOpen }"
       @click="$emit('openImport')"
     >
-      <span><UiIcon name="plus" />导入 MOD</span>
+      <span><UiIcon name="plus" />{{ l("导入 MOD", "Import MOD") }}</span>
     </button>
 
-    <nav class="workspace-nav" aria-label="主导航">
-      <p>工作区</p>
+    <nav class="workspace-nav" :aria-label="l('主导航', 'Main navigation')">
+      <p>{{ l("工作区", "Workspace") }}</p>
       <button
         type="button"
         :class="{ active: activeView === 'library' }"
         @click="$emit('select', 'library')"
       >
-        <span><UiIcon name="library" />MOD 库</span>
+        <span><UiIcon name="library" />{{ l("MOD 库", "MOD Library") }}</span>
       </button>
       <button
         type="button"
@@ -53,7 +54,7 @@ defineEmits<{
         :class="{ active: activeView === 'conflicts' }"
         @click="$emit('select', 'conflicts')"
       >
-        <span><UiIcon name="layers" />冲突管理</span>
+        <span><UiIcon name="layers" />{{ l("冲突管理", "Conflicts") }}</span>
         <strong v-if="conflictCount">{{ conflictCount }}</strong>
       </button>
       <button
@@ -61,7 +62,7 @@ defineEmits<{
         :class="{ active: activeView === 'appearance' }"
         @click="$emit('select', 'appearance')"
       >
-        <span><UiIcon name="gallery" />外观预览</span>
+        <span><UiIcon name="gallery" />{{ l("外观预览", "Appearance") }}</span>
       </button>
       <button
         type="button"
@@ -71,24 +72,24 @@ defineEmits<{
         <span><UiIcon name="sparkles" />AcuAI</span>
       </button>
 
-      <p class="tools-label">工具</p>
+      <p class="tools-label">{{ l("工具", "Tools") }}</p>
       <button
         type="button"
         :class="{ active: activeView === 'settings' }"
         @click="$emit('select', 'settings')"
       >
-        <span><UiIcon name="settings" />设置</span>
+        <span><UiIcon name="settings" />{{ l("设置", "Settings") }}</span>
       </button>
     </nav>
 
     <div class="sidebar-launch">
-      <div class="sidebar-mod-stats" aria-label="MOD 数量统计">
+      <div class="sidebar-mod-stats" :aria-label="l('MOD 数量统计', 'MOD counts')">
         <div class="sidebar-stat-item">
-          <span>已安装</span>
+          <span>{{ l("已安装", "Installed") }}</span>
           <strong>{{ modCount }}</strong>
         </div>
         <div class="sidebar-stat-item enabled">
-          <span>已启用</span>
+          <span>{{ l("已启用", "Enabled") }}</span>
           <strong>{{ enabledModCount }}</strong>
         </div>
       </div>
@@ -97,11 +98,11 @@ defineEmits<{
         type="button"
         class="launch-game-button"
         :disabled="isLaunchingGame"
-        title="通过 Steam 启动怪物猎人：世界"
+        :title="l('通过 Steam 启动怪物猎人：世界', 'Launch Monster Hunter: World via Steam')"
         @click="$emit('launchGame')"
       >
         <UiIcon name="play" />
-        <span>{{ isLaunchingGame ? "正在启动..." : "开始游戏" }}</span>
+        <span>{{ isLaunchingGame ? l("正在启动...", "Launching...") : l("开始游戏", "Launch Game") }}</span>
       </button>
     </div>
   </aside>

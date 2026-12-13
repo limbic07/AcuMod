@@ -15,6 +15,7 @@ import {
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
 import { compareNaturalText } from "../domain/textSort";
+import { l, localizeCategoryName, localizeDomainTerm } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 type EditableField = "name" | "note";
@@ -361,7 +362,7 @@ function branchGroupForMod(mod: InstalledModSummary) {
 function branchGroupForRow(mod: InstalledModSummary) {
   const group = branchGroupByModId.value.get(mod.id);
   if (!group) {
-    throw new Error(`MOD ${mod.id} 不属于分支组。`);
+    throw new Error(l(`MOD ${mod.id} 不属于分支组。`, `MOD ${mod.id} does not belong to a variant group.`));
   }
   return group;
 }
@@ -569,51 +570,57 @@ function clearSelection() {
 
 function modelKindLabel(modelKind: string) {
   const labels: Record<string, string> = {
-    weapon: "武器",
-    armor: "防具",
-    hair: "发型",
-    palicoWeapon: "随从武器",
-    palicoArmor: "随从防具",
-    kinsect: "猎虫",
-    pendant: "挂件",
+    weapon: l("武器", "Weapon"),
+    armor: l("防具", "Armor"),
+    hair: l("发型", "Hairstyle"),
+    palicoWeapon: l("随从武器", "Palico Weapon"),
+    palicoArmor: l("随从防具", "Palico Armor"),
+    kinsect: l("猎虫", "Kinsect"),
+    pendant: l("挂件", "Pendant"),
     npc: "NPC",
-    slinger: "投射器",
-    voice: "人物语音",
-    weaponVoice: "武器语音",
-    plugin: "插件",
-    face: "脸型",
-    monster: "怪物",
-    poogie: "噗吱猪服装",
-    furniture: "家具",
-    playerAccessory: "玩家附件",
-    palicoAccessory: "随从附件",
+    slinger: l("投射器", "Slinger"),
+    voice: l("人物语音", "Voice"),
+    weaponVoice: l("武器语音", "Weapon SFX"),
+    plugin: l("插件", "Plugin"),
+    face: l("脸型", "Face"),
+    monster: l("怪物", "Monster"),
+    poogie: l("噗吱猪服装", "Poogie Outfit"),
+    furniture: l("家具", "Furniture"),
+    playerAccessory: l("玩家附件", "Player Accessory"),
+    palicoAccessory: l("随从附件", "Palico Accessory"),
   };
 
   return labels[modelKind] ?? modelKind;
 }
 
 function modelReplacementTitle(replacement: ModelReplacement) {
+  const subKind = localizeDomainTerm(replacement.subKind);
   if (replacement.modelKind === "weapon") {
-    const modelPart = replacement.modelPart === "accessory" ? "附件模型" : "主模型";
-    return `武器 · ${replacement.subKind} · ${modelPart}`;
+    const modelPart =
+      replacement.modelPart === "accessory"
+        ? l("附件模型", "Accessory Model")
+        : l("主模型", "Main Model");
+    return `${l("武器", "Weapon")} · ${subKind} · ${modelPart}`;
   }
 
   if (replacement.modelKind === "armor") {
-    return replacement.modelPart === "set" ? "防具套装" : `防具 · ${replacement.subKind}`;
+    return replacement.modelPart === "set"
+      ? l("防具套装", "Armor Set")
+      : `${l("防具", "Armor")} · ${subKind}`;
   }
 
-  return replacement.subKind || modelKindLabel(replacement.modelKind);
+  return subKind || modelKindLabel(replacement.modelKind);
 }
 
 function categorySummary(mod: InstalledModSummary) {
   return mod.categories.length
-    ? categoryTags(mod).map((category) => category.name).join("、")
-    : "未分类";
+    ? categoryTags(mod).map((category) => category.name).join(l("、", ", "))
+    : l("未分类", "Uncategorized");
 }
 
 function categoryTags(mod: InstalledModSummary) {
   if (!mod.categories.length) {
-    return [{ id: "", name: "未分类", parentId: null, createdAtUnixSeconds: 0 }];
+    return [{ id: "", name: l("未分类", "Uncategorized"), parentId: null, createdAtUnixSeconds: 0 }];
   }
 
   return mod.categories.map((category) => {
@@ -628,7 +635,8 @@ function categoryDisplayName(category: ModCategory) {
   const parent = category.parentId
     ? props.categories.find((candidate) => candidate.id === category.parentId)
     : null;
-  return parent ? `${parent.name}·${category.name}` : category.name;
+  const selfName = localizeCategoryName(category.name);
+  return parent ? `${localizeCategoryName(parent.name)}·${selfName}` : selfName;
 }
 
 function replacementTargetLabel(replacement: ModelReplacement) {
@@ -644,7 +652,7 @@ function replacementTargetLabel(replacement: ModelReplacement) {
   }
 
   const gameId = replacement.gameIds[0];
-  return gameId ? `游戏 ID ${gameId}` : replacement.modelId;
+  return gameId ? l(`游戏 ID ${gameId}`, `Game ID ${gameId}`) : replacement.modelId;
 }
 
 function armorSetTargetLabel(replacement: ModelReplacement) {
@@ -663,7 +671,9 @@ function associationLabel(replacement: ModelReplacement) {
         ? localizedGameText(association.displayNames[0])
         : association.modelId,
     );
-  return armorNames.length ? `关联防具：${armorNames.join("、")}` : "";
+  return armorNames.length
+    ? l(`关联防具：${armorNames.join("、")}`, `Linked Armor: ${armorNames.join(", ")}`)
+    : "";
 }
 
 function replacementSummary(mod: InstalledModSummary) {
@@ -688,24 +698,32 @@ function hasRemappableTarget(mod: InstalledModSummary) {
 function effectRecognitionSummary(mod: InstalledModSummary): string | null {
   const summary = mod.effectRecognition;
   const parts: string[] = [];
-  if (summary.localEpvCount) parts.push("专属");
+  if (summary.localEpvCount) parts.push(l("专属", "Dedicated"));
   if (summary.globalEpvCount) {
-    const kinds = summary.globalWeaponKinds?.filter(Boolean) ?? [];
-    parts.push(kinds.length ? `全${kinds.join("/")}` : "全同类武器");
+    const kinds = (summary.globalWeaponKinds?.filter(Boolean) ?? []).map((kind) =>
+      localizeDomainTerm(kind),
+    );
+    parts.push(
+      kinds.length
+        ? l(`全${kinds.join("/")}`, `All ${kinds.join("/")}`)
+        : l("全同类武器", "All same-class weapons"),
+    );
   }
 
   const sharedEffects: string[] = [];
-  if (summary.criticalEffectCount) sharedEffects.push("会心");
-  if (summary.sharedHitEffectCount) sharedEffects.push("命中");
-  if (summary.guardEffectCount) sharedEffects.push("格挡");
-  if (summary.bounceEffectCount) sharedEffects.push("弹刀");
-  if (sharedEffects.length) parts.push(`全局${sharedEffects.join("/")}`);
-
-  if (!parts.length && summary.localEffectAssetCount) {
-    parts.push("武器特效资源");
+  if (summary.criticalEffectCount) sharedEffects.push(l("会心", "Crit"));
+  if (summary.sharedHitEffectCount) sharedEffects.push(l("命中", "Hit"));
+  if (summary.guardEffectCount) sharedEffects.push(l("格挡", "Guard"));
+  if (summary.bounceEffectCount) sharedEffects.push(l("弹刀", "Bounce"));
+  if (sharedEffects.length) {
+    parts.push(l(`全局${sharedEffects.join("/")}`, `Global ${sharedEffects.join("/")}`));
   }
 
-  return parts.length ? `特效：${parts.join(" · ")}` : null;
+  if (!parts.length && summary.localEffectAssetCount) {
+    parts.push(l("武器特效资源", "Weapon VFX assets"));
+  }
+
+  return parts.length ? l(`特效：${parts.join(" · ")}`, `VFX: ${parts.join(" · ")}`) : null;
 }
 
 function isEditing(mod: InstalledModSummary, field: EditableField) {
@@ -992,14 +1010,20 @@ function isRowActionDisabled() {
 function conflictPartnerSummary(mod: InstalledModSummary) {
   const partners = props.conflictPartnerNames[mod.id] ?? [];
   if (!partners.length) {
-    return "存在启用中的文件冲突";
+    return l("存在启用中的文件冲突", "Active file conflict detected");
   }
 
   const visiblePartners = partners.slice(0, 2);
   const remainingCount = partners.length - visiblePartners.length;
   return remainingCount > 0
-    ? `与 ${visiblePartners.join("、")} 等 ${partners.length} 个 MOD 存在启用冲突`
-    : `与 ${visiblePartners.join("、")} 存在启用冲突`;
+    ? l(
+        `与 ${visiblePartners.join("、")} 等 ${partners.length} 个 MOD 存在启用冲突`,
+        `Conflicts with ${visiblePartners.join(", ")} and ${remainingCount} other MODs`,
+      )
+    : l(
+        `与 ${visiblePartners.join("、")} 存在启用冲突`,
+        `Conflicts with ${visiblePartners.join(", ")}`,
+      );
 }
 
 watch(
@@ -1032,31 +1056,37 @@ watch(
           :disabled="isRowActionDisabled()"
           @change="toggleAllVisibleMods"
         />
-        <span>{{ selectedMods.length ? `已选择 ${selectedMods.length} 项` : "选择当前结果" }}</span>
+        <span>
+          {{
+            selectedMods.length
+              ? l(`已选择 ${selectedMods.length} 项`, `${selectedMods.length} selected`)
+              : l("选择当前结果", "Select visible")
+          }}
+        </span>
       </label>
       <div class="batch-actions">
-        <div class="view-mode-switch" role="group" aria-label="MOD 库查看模式">
+        <div class="view-mode-switch" role="group" :aria-label="l('MOD 库查看模式', 'MOD Library view mode')">
           <button
             type="button"
             class="view-mode-btn"
             :class="{ active: viewMode === 'list' }"
             :aria-pressed="viewMode === 'list'"
-            title="列表模式"
+            :title="l('列表模式', 'List view')"
             @click="setViewMode('list')"
           >
             <UiIcon name="list" />
-            <span>列表</span>
+            <span>{{ l("列表", "List") }}</span>
           </button>
           <button
             type="button"
             class="view-mode-btn"
             :class="{ active: viewMode === 'grid' }"
             :aria-pressed="viewMode === 'grid'"
-            title="图标模式"
+            :title="l('图标模式', 'Grid view')"
             @click="setViewMode('grid')"
           >
             <UiIcon name="grid" />
-            <span>图标</span>
+            <span>{{ l("图标", "Grid") }}</span>
           </button>
         </div>
         <button
@@ -1065,20 +1095,20 @@ watch(
           class="preview-first-toggle"
           :class="{ active: previewFirst }"
           :aria-pressed="previewFirst"
-          title="开启后，有实机封面的 MOD 会优先排在前面"
+          :title="l('开启后，有实机封面的 MOD 会优先排在前面', 'Sort MODs with captured covers first')"
           @click="togglePreviewFirst"
         >
           <span class="preview-first-dot" aria-hidden="true"></span>
-          <span>带预览优先</span>
+          <span>{{ l("带预览优先", "Covers first") }}</span>
         </button>
         <button
           type="button"
           class="batch-action-button"
           :disabled="!selectedDisabledMods.length || isRowActionDisabled()"
-          title="按当前表格顺序启用；后处理的冲突 MOD 优先级更高"
+          :title="l('按当前表格顺序启用；后处理的冲突 MOD 优先级更高', 'Enable in table order; later conflicting MODs take higher priority')"
           @click="$emit('batchEnable', selectedDisabledMods)"
         >
-          启用 {{ selectedDisabledMods.length }} 项
+          {{ l(`启用 ${selectedDisabledMods.length} 项`, `Enable (${selectedDisabledMods.length})`) }}
         </button>
         <button
           type="button"
@@ -1086,7 +1116,7 @@ watch(
           :disabled="!selectedEnabledMods.length || isRowActionDisabled()"
           @click="$emit('batchDisable', selectedEnabledMods)"
         >
-          禁用 {{ selectedEnabledMods.length }} 项
+          {{ l(`禁用 ${selectedEnabledMods.length} 项`, `Disable (${selectedEnabledMods.length})`) }}
         </button>
         <button
           type="button"
@@ -1094,7 +1124,7 @@ watch(
           :disabled="selectedMods.length < 2 || isRowActionDisabled()"
           @click="$emit('createBranchGroup', selectedMods)"
         >
-          创建分支组
+          {{ l("创建分支组", "Group variants") }}
         </button>
         <button
           type="button"
@@ -1102,18 +1132,18 @@ watch(
           :disabled="!selectedGroupedMods.length || isRowActionDisabled()"
           @click="$emit('ungroupMods', selectedGroupedMods)"
         >
-          移出分支组
+          {{ l("移出分支组", "Ungroup") }}
         </button>
         <button
           type="button"
           class="batch-action-button studio-capture-batch-btn"
           v-if="selectedArmorCaptureMods.length"
           :disabled="isRowActionDisabled()"
-          title="在运行中的 MHW 选档界面依次换装并拍摄选中防具的高清实机立绘封面"
+          :title="l('在运行中的 MHW 选档界面依次换装并拍摄选中防具的高清实机立绘封面', 'Automatically equip and capture HD in-game covers for selected armor MODs on the MHW save-select screen')"
           @click="$emit('batchCaptureStudioCovers', selectedArmorCaptureMods, false)"
         >
           <UiIcon name="camera" />
-          <span>拍实机封面 {{ selectedArmorCaptureMods.length }} 项</span>
+          <span>{{ l(`拍实机封面 ${selectedArmorCaptureMods.length} 项`, `Capture covers (${selectedArmorCaptureMods.length})`) }}</span>
         </button>
         <button
           type="button"
@@ -1121,7 +1151,7 @@ watch(
           :disabled="!selectedMods.length || isRowActionDisabled()"
           @click="$emit('batchUninstall', selectedMods)"
         >
-          卸载 {{ selectedMods.length }} 项
+          {{ l(`卸载 ${selectedMods.length} 项`, `Uninstall (${selectedMods.length})`) }}
         </button>
         <button
           v-if="selectedMods.length"
@@ -1130,7 +1160,7 @@ watch(
           :disabled="isRowActionDisabled()"
           @click="clearSelection"
         >
-          清空选择
+          {{ l("清空选择", "Clear") }}
         </button>
       </div>
     </div>
@@ -1140,8 +1170,12 @@ watch(
         <div class="studio-batch-banner-info">
           <UiIcon name="loader" class="spinning-icon" />
           <strong>
-            正在批量实机拍封面（{{ props.studioBatchProgress.completed }} /
-            {{ props.studioBatchProgress.total }}，{{ studioBatchPercent }}%）
+            {{
+              l(
+                `正在批量实机拍封面（${props.studioBatchProgress.completed} / ${props.studioBatchProgress.total}，${studioBatchPercent}%）`,
+                `Capturing in-game covers (${props.studioBatchProgress.completed} / ${props.studioBatchProgress.total}, ${studioBatchPercent}%)`,
+              )
+            }}
           </strong>
           <span v-if="props.studioBatchProgress.currentModName" class="studio-batch-current-name">
             · {{ props.studioBatchProgress.currentModName }}
@@ -1149,15 +1183,19 @@ watch(
         </div>
         <div class="studio-batch-banner-right">
           <span class="studio-batch-counters">
-            成功 {{ props.studioBatchProgress.succeeded }} · 跳过
-            {{ props.studioBatchProgress.skipped }} · 失败 {{ props.studioBatchProgress.failed }}
+            {{
+              l(
+                `成功 ${props.studioBatchProgress.succeeded} · 跳过 ${props.studioBatchProgress.skipped} · 失败 ${props.studioBatchProgress.failed}`,
+                `OK ${props.studioBatchProgress.succeeded} · Skipped ${props.studioBatchProgress.skipped} · Failed ${props.studioBatchProgress.failed}`,
+              )
+            }}
           </span>
           <button
             type="button"
             class="studio-batch-cancel-btn"
             @click="$emit('cancelStudioBatchCapture')"
           >
-            中止并回滚
+            {{ l("中止并回滚", "Abort & Restore") }}
           </button>
         </div>
       </div>
@@ -1201,7 +1239,7 @@ watch(
 
             <label
               class="mod-icon-checkbox"
-              :aria-label="`选择 ${card.title}`"
+              :aria-label="l(`选择 ${card.title}`, `Select ${card.title}`)"
               @click.stop
             >
               <input
@@ -1214,7 +1252,7 @@ watch(
             </label>
 
             <span v-if="card.branchGroup" class="mod-icon-branch-badge">
-              分支 · {{ card.branchMods.length }}
+              {{ l(`分支 · ${card.branchMods.length}`, `Variants · ${card.branchMods.length}`) }}
             </span>
           </div>
 
@@ -1228,8 +1266,16 @@ watch(
               }"
               :disabled="isRowActionDisabled()"
               :aria-pressed="card.enabled"
-              :aria-label="card.enabled ? `禁用 ${card.title}` : `启用 ${card.title}`"
-              :title="card.enabled ? '已启用，点击禁用' : '未启用，点击启用'"
+              :aria-label="
+                card.enabled
+                  ? l(`禁用 ${card.title}`, `Disable ${card.title}`)
+                  : l(`启用 ${card.title}`, `Enable ${card.title}`)
+              "
+              :title="
+                card.enabled
+                  ? l('已启用，点击禁用', 'Enabled — click to disable')
+                  : l('未启用，点击启用', 'Disabled — click to enable')
+              "
               @click.stop="toggleIconCardEnabled(card)"
             >
               <UiIcon v-if="isIconCardToggling(card)" class="spinning-icon" name="loader" />
@@ -1263,24 +1309,24 @@ watch(
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">启用</th>
+            <th scope="col">{{ l("启用", "On") }}</th>
             <th scope="col" class="selection-heading">
               <input
                 type="checkbox"
                 :checked="allVisibleModsSelected"
                 :indeterminate="someVisibleModsSelected"
                 :disabled="isRowActionDisabled()"
-                aria-label="选择当前显示的全部 MOD"
-                title="选择当前显示的全部 MOD"
+                :aria-label="l('选择当前显示的全部 MOD', 'Select all visible MODs')"
+                :title="l('选择当前显示的全部 MOD', 'Select all visible MODs')"
                 @change="toggleAllVisibleMods"
               />
             </th>
-            <th scope="col">序号</th>
-            <th scope="col">名称</th>
-            <th scope="col">分类</th>
-            <th scope="col">替换信息</th>
-            <th scope="col">备注</th>
-            <th scope="col">操作</th>
+            <th scope="col">{{ l("序号", "#") }}</th>
+            <th scope="col">{{ l("名称", "Name") }}</th>
+            <th scope="col">{{ l("分类", "Category") }}</th>
+            <th scope="col">{{ l("替换信息", "Replaces") }}</th>
+            <th scope="col">{{ l("备注", "Note") }}</th>
+            <th scope="col">{{ l("操作", "Actions") }}</th>
           </tr>
         </thead>
       <tbody>
@@ -1302,8 +1348,8 @@ watch(
                 class="branch-group-toggle"
                 :class="{ expanded: expandedBranchGroupIds.has(branchGroupForRow(mod).id) }"
                 :aria-expanded="expandedBranchGroupIds.has(branchGroupForRow(mod).id)"
-                :aria-label="expandedBranchGroupIds.has(branchGroupForRow(mod).id) ? '收起分支组' : '展开分支组'"
-                :data-tooltip="expandedBranchGroupIds.has(branchGroupForRow(mod).id) ? '收起分支' : '展开分支'"
+                :aria-label="expandedBranchGroupIds.has(branchGroupForRow(mod).id) ? l('收起分支组', 'Collapse variant group') : l('展开分支组', 'Expand variant group')"
+                :data-tooltip="expandedBranchGroupIds.has(branchGroupForRow(mod).id) ? l('收起分支', 'Collapse') : l('展开分支', 'Expand')"
                 @click="toggleBranchGroup(branchGroupForRow(mod))"
               >
                 <UiIcon
@@ -1319,7 +1365,7 @@ watch(
                 :checked="branchGroupSelectionState(branchGroupForRow(mod)).checked"
                 :indeterminate="branchGroupSelectionState(branchGroupForRow(mod)).indeterminate"
                 :disabled="isRowActionDisabled()"
-                :aria-label="`选择分支组 ${branchGroupForRow(mod).name}`"
+                :aria-label="l(`选择分支组 ${branchGroupForRow(mod).name}`, `Select variant group ${branchGroupForRow(mod).name}`)"
                 @change="toggleBranchGroupSelection(branchGroupForRow(mod), $event)"
               />
             </td>
@@ -1330,8 +1376,8 @@ watch(
                   v-if="props.canReorder"
                   type="button"
                   class="drag-handle"
-                  aria-label="拖拽调整分支组顺序"
-                  title="拖拽调整分支组顺序"
+                  :aria-label="l('拖拽调整分支组顺序', 'Drag to reorder variant group')"
+                  :title="l('拖拽调整分支组顺序', 'Drag to reorder variant group')"
                   @pointerdown.prevent="startPointerReordering(libraryItemKeyForMod(mod), branchGroupForRow(mod).modIds, $event)"
                   @pointermove="trackPointerReordering"
                   @pointerup="finishPointerReordering"
@@ -1358,12 +1404,12 @@ watch(
                   type="button"
                   class="branch-group-name"
                   :disabled="isRowActionDisabled()"
-                  title="点击修改分支组名称"
+                  :title="l('点击修改分支组名称', 'Click to rename variant group')"
                   @click="beginBranchGroupRename(branchGroupForRow(mod))"
                 >
                   {{ branchGroupForRow(mod).name }}
                 </button>
-                <span class="branch-group-label">分支组</span>
+                <span class="branch-group-label">{{ l("分支组", "Group") }}</span>
               </div>
             </td>
             <td class="mod-category branch-group-category">
@@ -1376,8 +1422,8 @@ watch(
                   class="category-tag-button"
                   :class="{ active: editingCategoryGroupId === branchGroupForRow(mod).id }"
                   :disabled="isRowActionDisabled()"
-                  :title="branchGroupCategoryTags(branchGroupForRow(mod)).map((tag) => tag.name).join('、') || '未分类'"
-                  :aria-label="`编辑分支组分类：${branchGroupForRow(mod).name}`"
+                  :title="branchGroupCategoryTags(branchGroupForRow(mod)).map((tag) => tag.name).join(l('、', ', ')) || l('未分类', 'Uncategorized')"
+                  :aria-label="l(`编辑分支组分类：${branchGroupForRow(mod).name}`, `Edit group categories: ${branchGroupForRow(mod).name}`)"
                   :aria-expanded="editingCategoryGroupId === branchGroupForRow(mod).id"
                   @click="beginBranchGroupCategoryEditing(branchGroupForRow(mod))"
                 >
@@ -1390,7 +1436,7 @@ watch(
                       {{ category.name }}
                     </span>
                   </template>
-                  <span v-else class="category-tag unknown-category-tag">未分类</span>
+                  <span v-else class="category-tag unknown-category-tag">{{ l("未分类", "Uncategorized") }}</span>
                 </button>
 
                 <div
@@ -1422,21 +1468,21 @@ watch(
                     ></span>
                     <span>{{ categoryDisplayName(category) }}</span>
                   </button>
-                  <p v-if="!props.categories.length" class="empty-category-options">暂无分类</p>
+                  <p v-if="!props.categories.length" class="empty-category-options">{{ l("暂无分类", "No categories") }}</p>
                   <div class="category-menu-actions">
                     <button
                       type="button"
                       :disabled="!branchGroupCategoryTags(branchGroupForRow(mod)).length || isRowActionDisabled()"
                       @click="clearBranchGroupCategories(branchGroupForRow(mod))"
                     >
-                      清空分类
+                      {{ l("清空分类", "Clear") }}
                     </button>
                     <button
                       type="button"
                       :disabled="isRowActionDisabled()"
                       @click="createCategoryForBranchGroup(branchGroupForRow(mod))"
                     >
-                      新建分类
+                      {{ l("新建分类", "New category") }}
                     </button>
                   </div>
                 </div>
@@ -1451,11 +1497,11 @@ watch(
                   {{ label }}
                 </span>
               </template>
-              <span v-else>未识别到游戏内替换目标</span>
+              <span v-else>{{ l("未识别到游戏内替换目标", "No recognized replacement target") }}</span>
             </td>
             <td class="mod-note branch-group-counts">
-              <strong>{{ branchGroupMembers(branchGroupForRow(mod)).length }} 个分支</strong>
-              <span>已启用 {{ branchGroupMembers(branchGroupForRow(mod)).filter((branch) => branch.enabled).length }} 个</span>
+              <strong>{{ l(`${branchGroupMembers(branchGroupForRow(mod)).length} 个分支`, `${branchGroupMembers(branchGroupForRow(mod)).length} variants`) }}</strong>
+              <span>{{ l(`已启用 ${branchGroupMembers(branchGroupForRow(mod)).filter((branch) => branch.enabled).length} 个`, `${branchGroupMembers(branchGroupForRow(mod)).filter((branch) => branch.enabled).length} enabled`) }}</span>
             </td>
             <td class="mod-actions">
               <div class="mod-action-buttons branch-group-actions">
@@ -1463,8 +1509,8 @@ watch(
                   type="button"
                   class="icon-button"
                   :disabled="!branchGroupMembers(branchGroupForRow(mod)).some((branch) => branch.enabled) || isRowActionDisabled()"
-                  aria-label="禁用全部分支"
-                  data-tooltip="禁用全部分支"
+                  :aria-label="l('禁用全部分支', 'Disable all variants')"
+                  :data-tooltip="l('禁用全部分支', 'Disable all variants')"
                   @click="$emit('batchDisable', branchGroupMembers(branchGroupForRow(mod)).filter((branch) => branch.enabled))"
                 >
                   <UiIcon name="power" />
@@ -1473,8 +1519,8 @@ watch(
                   type="button"
                   class="icon-button danger-icon"
                   :disabled="isRowActionDisabled()"
-                  aria-label="卸载整个分支组"
-                  data-tooltip="卸载整个分支组"
+                  :aria-label="l('卸载整个分支组', 'Uninstall entire variant group')"
+                  :data-tooltip="l('卸载整个分支组', 'Uninstall group')"
                   @click="$emit('batchUninstall', branchGroupMembers(branchGroupForRow(mod)))"
                 >
                   <UiIcon name="trash" />
@@ -1508,17 +1554,17 @@ watch(
                 :aria-pressed="mod.enabled"
                 :aria-label="
                   props.activeModAction === mod.id
-                    ? '正在更新 MOD 启用状态'
+                    ? l('正在更新 MOD 启用状态', 'Updating MOD status')
                     : mod.enabled
-                      ? '已启用，点击禁用 MOD'
-                      : '未启用，点击启用 MOD'
+                      ? l('已启用，点击禁用 MOD', 'Enabled — click to disable MOD')
+                      : l('未启用，点击启用 MOD', 'Disabled — click to enable MOD')
                 "
                 :title="
                   props.activeModAction === mod.id
-                    ? '正在更新'
+                    ? l('正在更新', 'Updating')
                     : mod.enabled
-                      ? '已启用，点击禁用'
-                      : '未启用，点击启用'
+                      ? l('已启用，点击禁用', 'Enabled — click to disable')
+                      : l('未启用，点击启用', 'Disabled — click to enable')
                 "
                 @click="mod.enabled ? $emit('disable', mod) : $emit('enable', mod)"
               >
@@ -1532,7 +1578,7 @@ watch(
                 type="checkbox"
                 :checked="selectedModIds.has(mod.id)"
                 :disabled="isRowActionDisabled()"
-                :aria-label="`选择 ${mod.name}`"
+                :aria-label="l(`选择 ${mod.name}`, `Select ${mod.name}`)"
                 @change="toggleModSelection(mod.id, $event)"
               />
             </td>
@@ -1546,8 +1592,8 @@ watch(
                   v-if="props.canReorder && !branchGroupForMod(mod)"
                   type="button"
                   class="drag-handle"
-                  aria-label="拖拽调整 MOD 顺序"
-                  title="拖拽调整顺序"
+                  :aria-label="l('拖拽调整 MOD 顺序', 'Drag to reorder MOD')"
+                  :title="l('拖拽调整顺序', 'Drag to reorder')"
                   @pointerdown.prevent="startPointerReordering(libraryItemKeyForMod(mod), [mod.id], $event)"
                   @pointermove="trackPointerReordering"
                   @pointerup="finishPointerReordering"
@@ -1564,8 +1610,8 @@ watch(
                   v-if="props.studioCovers[mod.id]"
                   type="button"
                   class="studio-cover-thumb-btn"
-                  :title="`点击查看「${mod.name}」高清实机立绘封面`"
-                  :aria-label="`查看 ${mod.name} 实机封面`"
+                  :title="l(`点击查看「${mod.name}」高清实机立绘封面`, `View HD in-game cover for ${mod.name}`)"
+                  :aria-label="l(`查看 ${mod.name} 实机封面`, `View cover for ${mod.name}`)"
                   @click.stop="$emit('openStudioCover', mod)"
                 >
                   <img
@@ -1581,7 +1627,7 @@ watch(
                   :value="draftValue(mod, 'name')"
                   class="inline-editor"
                   maxlength="120"
-                  aria-label="MOD 显示名称"
+                  :aria-label="l('MOD 显示名称', 'MOD display name')"
                   @input="setDraftValue(mod, 'name', $event)"
                   @blur="commitEditing(mod, 'name')"
                   @keydown.enter.prevent="commitEditing(mod, 'name')"
@@ -1600,8 +1646,8 @@ watch(
                 <span
                   v-if="mod.partiallyOverridden"
                   class="conflict-indicator partial-override-indicator"
-                  title="已启用，部分文件被更高优先级 MOD 覆盖"
-                  aria-label="已启用，部分文件被更高优先级 MOD 覆盖"
+                  :title="l('已启用，部分文件被更高优先级 MOD 覆盖', 'Enabled, partially overridden by a higher-priority MOD')"
+                  :aria-label="l('已启用，部分文件被更高优先级 MOD 覆盖', 'Enabled, partially overridden by a higher-priority MOD')"
                 >
                   !
                 </span>
@@ -1609,7 +1655,7 @@ watch(
                   v-if="props.conflictingModIds.has(mod.id)"
                   class="conflict-indicator"
                   :title="conflictPartnerSummary(mod)"
-                  aria-label="存在启用冲突"
+                  :aria-label="l('存在启用冲突', 'Active conflict')"
                 >
                   !
                 </span>
@@ -1626,8 +1672,8 @@ watch(
                   class="category-tag-button"
                   :class="{ active: isEditingCategory(mod) }"
                   :disabled="isRowActionDisabled()"
-                  :title="categoryTags(mod).map((tag) => tag.name).join('、')"
-                  :aria-label="`编辑 MOD 分类：${categoryTags(mod).map((tag) => tag.name).join('、')}`"
+                  :title="categoryTags(mod).map((tag) => tag.name).join(l('、', ', '))"
+                  :aria-label="l(`编辑 MOD 分类：${categoryTags(mod).map((tag) => tag.name).join('、')}`, `Edit MOD categories: ${categoryTags(mod).map((tag) => tag.name).join(', ')}`)"
                   :aria-expanded="isEditingCategory(mod)"
                   @click="beginCategoryEditing(mod)"
                 >
@@ -1659,16 +1705,16 @@ watch(
                     ></span>
                     <span>{{ categoryDisplayName(category) }}</span>
                   </button>
-                  <p v-if="!props.categories.length" class="empty-category-options">暂无分类</p>
+                  <p v-if="!props.categories.length" class="empty-category-options">{{ l("暂无分类", "No categories") }}</p>
                   <div class="category-menu-actions">
                     <button
                       type="button"
                       :disabled="!mod.categoryIds.length || isRowActionDisabled()"
                       @click="clearCategories(mod)"
                     >
-                      清空分类
+                      {{ l("清空分类", "Clear") }}
                     </button>
-                    <button type="button" :disabled="isRowActionDisabled()" @click="createCategory(mod)">新建分类</button>
+                    <button type="button" :disabled="isRowActionDisabled()" @click="createCategory(mod)">{{ l("新建分类", "New category") }}</button>
                   </div>
                 </div>
               </div>
@@ -1680,8 +1726,8 @@ watch(
                 type="button"
                 class="replacement-entry-button"
                 :disabled="isRowActionDisabled()"
-                :aria-label="mod.enabled ? '查看模型替换目标，修改前需先禁用 MOD' : '修改模型替换目标'"
-                :title="mod.enabled ? '查看替换目标，修改前需先禁用' : '修改替换目标'"
+                :aria-label="l('修改模型替换目标', 'Remap replacement target')"
+                :title="l('修改替换目标', 'Remap target')"
                 @click="$emit('manageRemap', mod)"
               >
                 <span class="replacement-entry-content">
@@ -1698,7 +1744,7 @@ watch(
                   +{{ remainingReplacementCount(mod) }}
                 </span>
               </template>
-              <span v-else>未识别到游戏内替换目标</span>
+              <span v-else>{{ l("未识别到游戏内替换目标", "No recognized replacement target") }}</span>
               <small v-if="effectRecognitionSummary(mod)" class="effect-recognition-summary">
                 {{ effectRecognitionSummary(mod) }}
               </small>
@@ -1711,7 +1757,7 @@ watch(
                 :value="draftValue(mod, 'note')"
                 class="inline-editor"
                 maxlength="800"
-                aria-label="MOD 备注"
+                :aria-label="l('MOD 备注', 'MOD note')"
                 @input="setDraftValue(mod, 'note', $event)"
                 @blur="commitEditing(mod, 'note')"
                 @keydown.enter.prevent="commitEditing(mod, 'note')"
@@ -1722,10 +1768,10 @@ watch(
                 type="button"
                 class="inline-value-button note-value"
                 :disabled="isRowActionDisabled()"
-                :title="mod.note || '添加备注'"
+                :title="mod.note || l('添加备注', 'Add note')"
                 @click="beginEditing(mod, 'note')"
               >
-                {{ mod.note || "添加备注" }}
+                {{ mod.note || l("添加备注", "Add note") }}
               </button>
             </td>
 
@@ -1742,17 +1788,17 @@ watch(
                   :disabled="isRowActionDisabled()"
                   :aria-label="
                     props.capturingStudioModId === mod.id
-                      ? '正在拍摄实机封面'
+                      ? l('正在拍摄实机封面', 'Capturing cover')
                       : props.studioCovers[mod.id]
-                        ? '重拍实机封面'
-                        : '拍摄实机封面'
+                        ? l('重拍实机封面', 'Retake cover')
+                        : l('拍摄实机封面', 'Capture cover')
                   "
                   :data-tooltip="
                     props.capturingStudioModId === mod.id
-                      ? '正在拍摄实机封面'
+                      ? l('正在拍摄实机封面', 'Capturing...')
                       : props.studioCovers[mod.id]
-                        ? '重拍实机封面'
-                        : '拍实机封面'
+                        ? l('重拍实机封面', 'Retake cover')
+                        : l('拍实机封面', 'Capture cover')
                   "
                   @click="$emit('captureStudioCover', mod)"
                 >
@@ -1768,8 +1814,8 @@ watch(
                   class="icon-button"
                   :class="{ busy: props.openingModFolderId === mod.id }"
                   :disabled="isRowActionDisabled() || props.openingModFolderId === mod.id"
-                  :aria-label="props.openingModFolderId === mod.id ? '正在打开文件夹' : '打开本地 MOD 文件夹'"
-                  :data-tooltip="props.openingModFolderId === mod.id ? '正在打开文件夹' : '打开本地文件夹'"
+                  :aria-label="props.openingModFolderId === mod.id ? l('正在打开文件夹', 'Opening folder') : l('打开本地 MOD 文件夹', 'Open local MOD folder')"
+                  :data-tooltip="props.openingModFolderId === mod.id ? l('正在打开文件夹', 'Opening...') : l('打开本地文件夹', 'Open folder')"
                   @click="$emit('openFolder', mod)"
                 >
                   <UiIcon v-if="props.openingModFolderId === mod.id" class="spinning-icon" name="loader" />
@@ -1780,8 +1826,8 @@ watch(
                   class="icon-button"
                   :class="{ active: isExpanded(mod.id) }"
                   :disabled="isRowActionDisabled()"
-                  :aria-label="isExpanded(mod.id) ? '收起 MOD 详情' : '展开 MOD 详情'"
-                  :data-tooltip="isExpanded(mod.id) ? '收起详情' : '展开详情'"
+                  :aria-label="isExpanded(mod.id) ? l('收起 MOD 详情', 'Collapse MOD details') : l('展开 MOD 详情', 'Expand MOD details')"
+                  :data-tooltip="isExpanded(mod.id) ? l('收起详情', 'Hide details') : l('展开详情', 'Details')"
                   @click="toggleDetails(mod.id)"
                 >
                   <UiIcon name="chevron" class="detail-chevron" :class="{ expanded: isExpanded(mod.id) }" />
@@ -1791,8 +1837,8 @@ watch(
                   class="icon-button danger-icon"
                   :class="{ busy: props.activeModAction === mod.id }"
                   :disabled="isRowActionDisabled()"
-                  :aria-label="props.activeModAction === mod.id ? '正在卸载 MOD' : '卸载 MOD'"
-                  :data-tooltip="props.activeModAction === mod.id ? '正在卸载 MOD' : '卸载 MOD'"
+                  :aria-label="props.activeModAction === mod.id ? l('正在卸载 MOD', 'Uninstalling MOD') : l('卸载 MOD', 'Uninstall MOD')"
+                  :data-tooltip="props.activeModAction === mod.id ? l('正在卸载 MOD', 'Uninstalling...') : l('卸载 MOD', 'Uninstall')"
                   @click="$emit('uninstall', mod)"
                 >
                   <UiIcon name="trash" />
@@ -1810,31 +1856,31 @@ watch(
             <td colspan="8" class="mod-details-cell">
               <div class="mod-details-grid">
                 <section>
-                  <h4>分类</h4>
+                  <h4>{{ l("分类", "Category") }}</h4>
                   <p>{{ categorySummary(mod) }}</p>
                 </section>
                 <section>
-                  <h4>原始名称</h4>
+                  <h4>{{ l("原始名称", "Original Name") }}</h4>
                   <p>{{ mod.originalName }}</p>
                 </section>
                 <section>
-                  <h4>本地文件</h4>
-                  <p>{{ mod.fileCount }} 个文件</p>
+                  <h4>{{ l("本地文件", "Local Files") }}</h4>
+                  <p>{{ l(`${mod.fileCount} 个文件`, `${mod.fileCount} files`) }}</p>
                   <p class="detail-path">{{ mod.contentPath }}</p>
                 </section>
                 <section>
-                  <h4>部署根目录</h4>
+                  <h4>{{ l("部署根目录", "Deploy Root") }}</h4>
                   <p>{{ mod.deployRoot }}</p>
                 </section>
                 <section>
-                  <h4>冲突状态</h4>
+                  <h4>{{ l("冲突状态", "Conflict Status") }}</h4>
                   <p>
                     {{
                       mod.partiallyOverridden
-                        ? "已启用，部分文件被更高优先级 MOD 覆盖"
+                        ? l("已启用，部分文件被更高优先级 MOD 覆盖", "Enabled — some files are overridden by higher-priority MODs")
                         : props.conflictingModIds.has(mod.id)
                           ? conflictPartnerSummary(mod)
-                          : "当前没有启用冲突"
+                          : l("当前没有启用冲突", "No active conflicts")
                     }}
                   </p>
                 </section>
@@ -1842,26 +1888,30 @@ watch(
 
               <section class="replacement-details">
                 <div class="replacement-heading">
-                  <h4>替换目标</h4>
-                  <span v-if="mod.modelRemapCount" class="remap-count">已改绑 {{ mod.modelRemapCount }}</span>
+                  <h4>{{ l("替换目标", "Replacement Targets") }}</h4>
+                  <span v-if="mod.modelRemapCount" class="remap-count">{{ l(`已改绑 ${mod.modelRemapCount}`, `Remapped ${mod.modelRemapCount}`) }}</span>
                 </div>
                 <ul v-if="mod.modelReplacements.length">
                   <li v-for="replacement in mod.modelReplacements" :key="`${replacement.modelKind}-${replacement.modelId}`">
                     <strong>{{ modelReplacementTitle(replacement) }}</strong>
                     <span>{{ replacementTargetLabel(replacement) }}</span>
                     <small>
-                      {{ replacement.gameIds.length ? `游戏 ID：${replacement.gameIds.join("、")}` : `资源 ID：${replacement.modelId}` }}
+                      {{
+                        replacement.gameIds.length
+                          ? l(`游戏 ID：${replacement.gameIds.join("、")}`, `Game ID: ${replacement.gameIds.join(", ")}`)
+                          : l(`资源 ID：${replacement.modelId}`, `Asset ID: ${replacement.modelId}`)
+                      }}
                     </small>
                     <small v-if="associationLabel(replacement)" class="model-association">
                       {{ associationLabel(replacement) }}
                     </small>
                   </li>
                 </ul>
-                <p v-else>未识别到游戏内替换目标。</p>
+                <p v-else>{{ l("未识别到游戏内替换目标。", "No recognized in-game replacement targets.") }}</p>
               </section>
 
               <details class="file-details">
-                <summary>文件清单（{{ mod.fileCount }}）</summary>
+                <summary>{{ l(`文件清单（${mod.fileCount}）`, `File list (${mod.fileCount})`) }}</summary>
                 <ul>
                   <li v-for="file in mod.files" :key="file.deployRelativePath">
                     {{ file.deployRelativePath }}
@@ -1885,7 +1935,11 @@ watch(
     </div>
   </div>
   <p v-else class="empty-table-state">
-    {{ props.installedModCount ? "没有符合当前筛选条件的 MOD。" : "当前没有已安装的 MOD。" }}
+    {{
+      props.installedModCount
+        ? l("没有符合当前筛选条件的 MOD。", "No MODs match the current filters.")
+        : l("当前没有已安装的 MOD。", "No MODs installed yet.")
+    }}
   </p>
 </template>
 

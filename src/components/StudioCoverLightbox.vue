@@ -6,6 +6,7 @@ import {
   type StudioPreviewCoverEntry,
   type StudioPreviewCoverFull,
 } from "../api/studioPreview";
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -84,7 +85,7 @@ onBeforeUnmount(() => {
       class="studio-cover-lightbox-backdrop"
       role="dialog"
       aria-modal="true"
-      :aria-label="`实机预览封面：${props.mod.name}`"
+      :aria-label="l(`实机预览封面：${props.mod.name}`, `In-game preview cover: ${props.mod.name}`)"
       @click.self="emit('close')"
     >
       <div class="studio-cover-lightbox-card">
@@ -96,19 +97,19 @@ onBeforeUnmount(() => {
                 class="studio-cover-status-pill"
                 :class="props.mod.enabled ? 'is-enabled' : 'is-disabled'"
               >
-                {{ props.mod.enabled ? "已启用" : "未启用" }}
+                {{ props.mod.enabled ? l("已启用", "Enabled") : l("未启用", "Disabled") }}
               </span>
             </div>
             <p class="studio-cover-lightbox-meta">
-              <span v-if="fullCover">{{ fullCover.width }} × {{ fullCover.height }} 实机棚拍</span>
-              <span v-else-if="props.cover">{{ props.cover.width }} × {{ props.cover.height }} 实机棚拍</span>
-              <span v-if="props.cover?.capturedAtMs">· 拍摄于 {{ formatCapturedAt(props.cover.capturedAtMs) }}</span>
+              <span v-if="fullCover">{{ fullCover.width }} × {{ fullCover.height }} {{ l("实机棚拍", "In-Game Capture") }}</span>
+              <span v-else-if="props.cover">{{ props.cover.width }} × {{ props.cover.height }} {{ l("实机棚拍", "In-Game Capture") }}</span>
+              <span v-if="props.cover?.capturedAtMs">· {{ l("拍摄于", "Captured") }} {{ formatCapturedAt(props.cover.capturedAtMs) }}</span>
             </p>
           </div>
           <button
             type="button"
             class="studio-cover-close-btn"
-            aria-label="关闭大图预览"
+            :aria-label="l('关闭大图预览', 'Close preview')"
             @click="emit('close')"
           >
             <UiIcon name="close" />
@@ -128,14 +129,14 @@ onBeforeUnmount(() => {
             :alt="props.mod.name"
             class="studio-cover-image is-placeholder"
           />
-          <div v-else class="studio-cover-empty">暂无实机封面</div>
+          <div v-else class="studio-cover-empty">{{ l("暂无实机封面", "No in-game cover yet") }}</div>
 
           <div v-if="props.capturing" class="studio-cover-busy-overlay">
             <UiIcon name="loader" class="spinning-icon" />
-            <span>正在游戏内重拍实机封面…</span>
+            <span>{{ l("正在游戏内重拍实机封面…", "Recapturing cover in-game...") }}</span>
           </div>
           <div v-else-if="loadingFull && !fullCover" class="studio-cover-loading-badge">
-            正在加载高清立绘…
+            {{ l("正在加载高清立绘…", "Loading HD cover...") }}
           </div>
         </div>
 
@@ -153,7 +154,7 @@ onBeforeUnmount(() => {
           >
             <UiIcon v-if="props.togglingEnabled" name="loader" class="spinning-icon" />
             <UiIcon v-else name="power" />
-            <span>{{ props.mod.enabled ? "禁用此 MOD" : "启用此 MOD" }}</span>
+            <span>{{ props.mod.enabled ? l("禁用此 MOD", "Disable MOD") : l("启用此 MOD", "Enable MOD") }}</span>
           </button>
           <button
             type="button"
@@ -163,7 +164,7 @@ onBeforeUnmount(() => {
           >
             <UiIcon v-if="props.capturing" name="loader" class="spinning-icon" />
             <UiIcon v-else name="camera" />
-            <span>{{ props.capturing ? "拍摄中…" : "重拍封面" }}</span>
+            <span>{{ props.capturing ? l("拍摄中…", "Capturing...") : l("重拍封面", "Recapture") }}</span>
           </button>
           <button
             type="button"
@@ -172,9 +173,9 @@ onBeforeUnmount(() => {
             @click="emit('deleteCover', props.mod.id)"
           >
             <UiIcon name="trash" />
-            <span>删除封面</span>
+            <span>{{ l("删除封面", "Delete Cover") }}</span>
           </button>
-          <button type="button" class="studio-cover-btn" @click="emit('close')">关闭</button>
+          <button type="button" class="studio-cover-btn" @click="emit('close')">{{ l("关闭", "Close") }}</button>
         </footer>
       </div>
     </div>

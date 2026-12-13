@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import type { ModCategory } from "../api/modLibrary";
+import { l, localizeCategoryName } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -52,7 +53,9 @@ function parentCategory(category: ModCategory) {
 
 function categoryLabel(category: ModCategory) {
   const parent = parentCategory(category);
-  return parent ? `${parent.name}·${category.name}` : category.name;
+  return parent
+    ? `${localizeCategoryName(parent.name)} · ${localizeCategoryName(category.name)}`
+    : localizeCategoryName(category.name);
 }
 
 function createCategory() {
@@ -116,13 +119,13 @@ watch(
       @keydown.esc="$emit('close')"
     >
       <header class="category-dialog-header">
-        <h2 id="category-manager-title">分类管理</h2>
+        <h2 id="category-manager-title">{{ l("分类管理", "Category Manager") }}</h2>
         <button
           type="button"
           class="icon-button"
           :disabled="props.isBusy"
-          aria-label="关闭分类管理"
-          data-tooltip="关闭"
+          :aria-label="l('关闭分类管理', 'Close category manager')"
+          :data-tooltip="l('关闭', 'Close')"
           @click="$emit('close')"
         >
           <UiIcon name="close" />
@@ -130,7 +133,7 @@ watch(
       </header>
 
       <form class="create-category-form" @submit.prevent="createCategory">
-        <label for="new-mod-category">新建分类</label>
+        <label for="new-mod-category">{{ l("新建分类", "New Category") }}</label>
         <div>
           <input
             id="new-mod-category"
@@ -138,15 +141,15 @@ watch(
             v-model="newCategoryName"
             :disabled="props.isBusy"
             maxlength="40"
-            placeholder="分类名称"
+            :placeholder="l('分类名称', 'Category name')"
           />
           <select v-model="newCategoryParentId" :disabled="props.isBusy">
-            <option value="">顶级分类</option>
+            <option value="">{{ l("顶级分类", "Top-level category") }}</option>
             <option v-for="category in rootCategories" :key="category.id" :value="category.id">
-              {{ category.name }} 的子分类
+              {{ l(`${localizeCategoryName(category.name)} 的子分类`, `Subcategory of ${localizeCategoryName(category.name)}`) }}
             </option>
           </select>
-          <button type="submit" :disabled="props.isBusy || !newCategoryName.trim()">新建</button>
+          <button type="submit" :disabled="props.isBusy || !newCategoryName.trim()">{{ l("新建", "Create") }}</button>
         </div>
       </form>
 
@@ -163,14 +166,14 @@ watch(
               v-model="editingCategoryName"
               :disabled="props.isBusy"
               maxlength="40"
-              :aria-label="`重命名分类 ${category.name}`"
+              :aria-label="l(`重命名分类 ${category.name}`, `Rename category ${category.name}`)"
               @keydown.enter.prevent="renameCategory"
               @keydown.esc.prevent="cancelRenaming"
             />
             <div class="category-row-actions">
-              <button type="button" :disabled="props.isBusy" @click="renameCategory">保存</button>
+              <button type="button" :disabled="props.isBusy" @click="renameCategory">{{ l("保存", "Save") }}</button>
               <button type="button" class="secondary-button" :disabled="props.isBusy" @click="cancelRenaming">
-                取消
+                {{ l("取消", "Cancel") }}
               </button>
             </div>
           </template>
@@ -182,8 +185,8 @@ watch(
                 type="button"
                 class="icon-button"
                 :disabled="props.isBusy"
-                :aria-label="`为分类 ${category.name} 新建子分类`"
-                data-tooltip="新建子分类"
+                :aria-label="l(`为分类 ${category.name} 新建子分类`, `Add subcategory under ${category.name}`)"
+                :data-tooltip="l('新建子分类', 'Add subcategory')"
                 @click="startCreatingChild(category)"
               >
                 <UiIcon name="plus" />
@@ -192,8 +195,8 @@ watch(
                 type="button"
                 class="icon-button"
                 :disabled="props.isBusy"
-                :aria-label="`重命名分类 ${category.name}`"
-                data-tooltip="重命名"
+                :aria-label="l(`重命名分类 ${category.name}`, `Rename category ${category.name}`)"
+                :data-tooltip="l('重命名', 'Rename')"
                 @click="startRenaming(category)"
               >
                 <UiIcon name="edit" />
@@ -202,8 +205,8 @@ watch(
                 type="button"
                 class="icon-button danger-icon"
                 :disabled="props.isBusy"
-                :aria-label="`删除分类 ${category.name}`"
-                data-tooltip="删除"
+                :aria-label="l(`删除分类 ${category.name}`, `Delete category ${category.name}`)"
+                :data-tooltip="l('删除', 'Delete')"
                 @click="$emit('delete', category)"
               >
                 <UiIcon name="trash" />
@@ -212,7 +215,7 @@ watch(
           </template>
         </li>
       </ul>
-      <p v-else class="empty-category-state">还没有分类。</p>
+      <p v-else class="empty-category-state">{{ l("还没有分类。", "No categories yet.") }}</p>
     </section>
   </div>
 </template>

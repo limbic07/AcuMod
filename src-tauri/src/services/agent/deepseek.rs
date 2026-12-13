@@ -218,10 +218,19 @@ pub(crate) async fn run_turn(
     let mut visible_reply = String::new();
     let mut knowledge_evidence = Vec::new();
 
+    let prefer_english = crate::storage::config::load(app)
+        .map(|cfg| cfg.ui_language == crate::storage::config::UiLanguage::En)
+        .unwrap_or(false);
+
     for _ in 0..MAX_TOOL_ROUNDS {
-        let mut request_messages = Vec::with_capacity(history.len() + 2);
+        let mut request_messages = Vec::with_capacity(history.len() + 3);
         request_messages.push(DeepSeekMessage::system(SYSTEM_PROMPT));
         request_messages.push(DeepSeekMessage::system(MARKDOWN_TABLE_RULE));
+        if prefer_english {
+            request_messages.push(DeepSeekMessage::system(
+                "The user's Acumod interface language is set to English. Respond in clear, natural English unless the user explicitly writes in another language, while keeping MOD IDs and file paths exact.",
+            ));
+        }
         request_messages.extend(history.iter().cloned());
 
         // 全链路保持流式输出；若本轮最终触发了工具调用，下方会发 textReset 清掉过渡文本。

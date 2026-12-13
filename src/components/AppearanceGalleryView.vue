@@ -10,6 +10,7 @@ import {
   type StudioPluginStatus,
   type StudioPreviewCoverEntry,
 } from "../api/studioPreview";
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -107,33 +108,45 @@ const isSaveSelectActionReady = computed(() => {
 const statusBadge = computed<{ label: string; tone: "neutral" | "warn" | "ok" | "error" }>(() => {
   const s = pluginStatus.value;
   if (!s || !s.gameDirValid) {
-    return { label: "请先在设置中配置游戏目录", tone: "neutral" };
+    return { label: l("请先在设置中配置游戏目录", "Set game directory in Settings first"), tone: "neutral" };
   }
   if (!s.pluginInstalled) {
-    return { label: "未安装实机插件", tone: "warn" };
+    return { label: l("未安装实机插件", "Preview Plugin Not Installed"), tone: "warn" };
   }
   if (s.heartbeatFresh && s.liveStatus) {
     if (s.liveStatus.state === "unsupported_build") {
-      return { label: "游戏版本不匹配", tone: "error" };
+      return { label: l("游戏版本不匹配", "Unsupported Game Build"), tone: "error" };
     }
     if (!s.liveStatus.playerFound) {
-      return { label: "游戏已连接 · 请进入选档界面（右侧显示人物）", tone: "warn" };
+      return {
+        label: l("游戏已连接 · 请进入选档界面（右侧显示人物）", "Connected · Enter Save Select (character on right)"),
+        tone: "warn",
+      };
     }
     if (s.liveStatus.currentActionSet < 0 || s.liveStatus.currentActionId < 0) {
-      return { label: "动作状态未就绪 · 请更新插件并停留选档界面", tone: "warn" };
+      return {
+        label: l("动作状态未就绪 · 请更新插件并停留选档界面", "State not ready · Update plugin and stay on Save Select"),
+        tone: "warn",
+      };
     }
     if (!isSaveSelectActionReady.value) {
-      return { label: "当前位于游戏内 · 请退回选档界面（右侧显示人物）", tone: "warn" };
+      return {
+        label: l("当前位于游戏内 · 请退回选档界面（右侧显示人物）", "In-game · Return to Save Select (character on right)"),
+        tone: "warn",
+      };
     }
     if (!s.saveSelectScreenVerified) {
-      return { label: "未检测到右侧人物 · 请点击「开始游戏」进入选档界面", tone: "warn" };
+      return {
+        label: l("未检测到右侧人物 · 请点击「开始游戏」进入选档界面", "Character not visible · Click Start Game to enter Save Select"),
+        tone: "warn",
+      };
     }
-    return { label: "MHW 选档界面已就绪 · 可拍摄", tone: "ok" };
+    return { label: l("MHW 选档界面已就绪 · 可拍摄", "Save Select Ready · Ready to Capture"), tone: "ok" };
   }
   if (!s.pluginUpToDate) {
-    return { label: "插件有新版本可更新", tone: "warn" };
+    return { label: l("插件有新版本可更新", "Plugin Update Available"), tone: "warn" };
   }
-  return { label: "已安装 · 等待启动 MHW", tone: "neutral" };
+  return { label: l("已安装 · 等待启动 MHW", "Installed · Waiting for MHW"), tone: "neutral" };
 });
 
 const isEngineReadyToShoot = computed(() =>
@@ -148,33 +161,33 @@ const isEngineReadyToShoot = computed(() =>
 
 const saveSelectStepStatusText = computed(() => {
   const s = pluginStatus.value;
-  if (isEngineReadyToShoot.value) return "已就绪";
+  if (isEngineReadyToShoot.value) return l("已就绪", "Ready");
   if (s?.heartbeatFresh && s.liveStatus?.playerFound) {
     if (!isSaveSelectActionReady.value) {
-      return "当前在游戏内，请先退回选档界面";
+      return l("当前在游戏内，请先退回选档界面", "Currently in-game; return to Save Select");
     }
     if (!s.saveSelectScreenVerified) {
-      return "尚未看到右侧人物，请点击「开始游戏」进入选档界面";
+      return l("尚未看到右侧人物，请点击「开始游戏」进入选档界面", "Character not visible yet; click Start Game to open Save Select");
     }
   }
-  return "未检测到选档界面";
+  return l("未检测到选档界面", "Save Select not detected");
 });
 
 function formatDurationRange(minSeconds: number, maxSeconds: number): string {
   const fmt = (sec: number) => {
     const rounded = Math.max(1, Math.round(sec));
-    if (rounded < 60) return `${rounded} 秒`;
+    if (rounded < 60) return l(`${rounded} 秒`, `${rounded}s`);
     const mins = Math.floor(rounded / 60);
     const rem = rounded % 60;
-    return rem > 0 ? `${mins} 分 ${rem} 秒` : `${mins} 分钟`;
+    return rem > 0 ? l(`${mins} 分 ${rem} 秒`, `${mins}m ${rem}s`) : l(`${mins} 分钟`, `${mins}m`);
   };
-  return `约 ${fmt(minSeconds)} ~ ${fmt(maxSeconds)}`;
+  return l(`约 ${fmt(minSeconds)} ~ ${fmt(maxSeconds)}`, `~${fmt(minSeconds)} – ${fmt(maxSeconds)}`);
 }
 
 /** 按待补拍防具数量与当前稳定延迟动态估算总耗时。 */
 const estimatedBatchDurationText = computed(() => {
   const count = uncapturedArmorMods.value.length;
-  if (count <= 0) return "无需补拍";
+  if (count <= 0) return l("无需补拍", "None needed");
   const minPerModSec = (props.settleDelayMs + 950) / 1000;
   const maxPerModSec = (props.settleDelayMs + 1750) / 1000;
   return formatDurationRange(count * minPerModSec, count * maxPerModSec);
@@ -233,8 +246,8 @@ async function handleInstallOrUpdatePlugin() {
     const wasInstalled = Boolean(pluginStatus.value?.pluginInstalled);
     pluginStatus.value = await installStudioPlugin();
     pluginMessage.value = wasInstalled
-      ? "实机预览插件已更新，下次启动 MHW 生效。"
-      : "实机预览插件已安装，启动 MHW 进入选档界面即可自动连接。";
+      ? l("实机预览插件已更新，下次启动 MHW 生效。", "Preview plugin updated. Takes effect next time MHW launches.")
+      : l("实机预览插件已安装，启动 MHW 进入选档界面即可自动连接。", "Preview plugin installed. Launch MHW to the Save Select screen to connect.");
   } catch (error) {
     pluginError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -248,7 +261,10 @@ async function handleUninstallPlugin() {
   pluginMessage.value = "";
   try {
     pluginStatus.value = await uninstallStudioPlugin();
-    pluginMessage.value = "已移除 AcuMod 实机预览插件（不影响其他插件）。";
+    pluginMessage.value = l(
+      "已移除 AcuMod 实机预览插件（不影响其他插件）。",
+      "AcuMod preview plugin removed (other plugins are unaffected).",
+    );
   } catch (error) {
     pluginError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -347,7 +363,7 @@ onBeforeUnmount(() => {
             {{ statusBadge.label }}
           </span>
           <span class="studio-cover-stats">
-            已拍摄 <strong>{{ coveredMods.length }}</strong> / {{ armorMods.length }} 套防具
+            {{ l("已拍摄 ", "Captured ") }}<strong>{{ coveredMods.length }}</strong> / {{ armorMods.length }}{{ l(" 套防具", " armor sets") }}
           </span>
         </div>
         <p v-if="pluginError" class="studio-inline-msg error">{{ pluginError }}</p>
@@ -357,22 +373,22 @@ onBeforeUnmount(() => {
           v-else-if="pluginStatus && !pluginStatus.strackerLoaderDetected && pluginStatus.gameDirValid"
           class="studio-inline-msg warn"
         >
-          未检测到 Stracker's Loader（loader.dll），需安装后才能在游戏内自动换装拍摄。
+          {{ l("未检测到 Stracker's Loader（loader.dll），需安装后才能在游戏内自动换装拍摄。", "Stracker's Loader (loader.dll) not detected. Install it first to enable in-game auto-capture.") }}
         </p>
       </div>
 
       <div class="studio-bar-controls">
-        <label class="delay-control" title="猎人模型现身后额外等待高清贴图与布料稳定的时间">
-          <span>稳定延迟</span>
+        <label class="delay-control" :title="l('猎人模型现身后额外等待高清贴图与布料稳定的时间', 'Wait time for HD textures and cloth physics to settle after switching armor')">
+          <span>{{ l("稳定延迟", "Settle Delay") }}</span>
           <select
             :value="props.settleDelayMs"
             :disabled="batchRunning"
             @change="emit('updateSettleDelay', Number(($event.target as HTMLSelectElement).value))"
           >
-            <option :value="600">600ms（快速 SSD）</option>
-            <option :value="1000">1000ms（标准推荐）</option>
-            <option :value="1500">1500ms（稳妥高清）</option>
-            <option :value="2200">2200ms（慢盘/4K大包）</option>
+            <option :value="600">{{ l("600ms（快速 SSD）", "600ms (Fast SSD)") }}</option>
+            <option :value="1000">{{ l("1000ms（标准推荐）", "1000ms (Recommended)") }}</option>
+            <option :value="1500">{{ l("1500ms（稳妥高清）", "1500ms (Safe HD)") }}</option>
+            <option :value="2200">{{ l("2200ms（慢盘/4K大包）", "2200ms (Slow Drive / 4K)") }}</option>
           </select>
         </label>
 
@@ -385,10 +401,10 @@ onBeforeUnmount(() => {
         >
           {{
             pluginBusy
-              ? "处理中..."
+              ? l("处理中...", "Working...")
               : pluginStatus?.pluginInstalled
-                ? "更新插件"
-                : "安装预览插件"
+                ? l("更新插件", "Update Plugin")
+                : l("安装预览插件", "Install Plugin")
           }}
         </button>
 
@@ -397,10 +413,10 @@ onBeforeUnmount(() => {
           type="button"
           class="bar-btn subtle"
           :disabled="pluginBusy || batchRunning"
-          title="仅卸载 AcuMod 实机预览插件，不影响其他插件"
+          :title="l('仅卸载 AcuMod 实机预览插件，不影响其他插件', 'Uninstall only AcuMod preview plugin without affecting other plugins')"
           @click="handleUninstallPlugin"
         >
-          卸载插件
+          {{ l("卸载插件", "Uninstall Plugin") }}
         </button>
 
         <button
@@ -414,10 +430,10 @@ onBeforeUnmount(() => {
           <span>
             {{
               batchRunning
-                ? "补拍进行中..."
+                ? l("补拍进行中...", "Capturing...")
                 : uncapturedArmorMods.length > 0
-                  ? `一键补拍外观预览 (${uncapturedArmorMods.length})`
-                  : "一键补拍外观预览"
+                  ? l(`一键补拍外观预览 (${uncapturedArmorMods.length})`, `Batch Capture Covers (${uncapturedArmorMods.length})`)
+                  : l("一键补拍外观预览", "Batch Capture Covers")
             }}
           </span>
         </button>
@@ -429,7 +445,7 @@ onBeforeUnmount(() => {
         <div class="progress-title">
           <UiIcon name="loader" class="spinning-icon" />
           <strong>
-            正在自动补拍外观预览（{{ props.batchProgress.completed }} / {{ props.batchProgress.total }}，{{ batchPercent }}%）
+            {{ l(`正在自动补拍外观预览（${props.batchProgress.completed} / ${props.batchProgress.total}，${batchPercent}%）`, `Capturing appearance covers (${props.batchProgress.completed} / ${props.batchProgress.total}, ${batchPercent}%)`) }}
           </strong>
           <span v-if="props.batchProgress.currentModName" class="progress-current">
             · {{ props.batchProgress.currentModName }}
@@ -437,14 +453,14 @@ onBeforeUnmount(() => {
         </div>
         <div class="progress-right">
           <span class="progress-counts">
-            成功 {{ props.batchProgress.succeeded }} · 跳过 {{ props.batchProgress.skipped }} · 失败 {{ props.batchProgress.failed }}
+            {{ l(`成功 ${props.batchProgress.succeeded} · 跳过 ${props.batchProgress.skipped} · 失败 ${props.batchProgress.failed}`, `Done ${props.batchProgress.succeeded} · Skipped ${props.batchProgress.skipped} · Failed ${props.batchProgress.failed}`) }}
           </span>
           <button
             type="button"
             class="cancel-batch-btn"
             @click="emit('cancelBatchCapture')"
           >
-            中止并回滚
+            {{ l("中止并回滚", "Stop & Restore") }}
           </button>
         </div>
       </div>
@@ -457,7 +473,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="gallery-filter-bar">
-      <div class="gallery-filter-tabs" role="tablist" aria-label="外观筛选">
+      <div class="gallery-filter-tabs" role="tablist" :aria-label="l('外观筛选', 'Gallery filter')">
         <button
           type="button"
           role="tab"
@@ -466,7 +482,7 @@ onBeforeUnmount(() => {
           :aria-selected="filterMode === 'all'"
           @click="filterMode = 'all'"
         >
-          全部外观 ({{ coveredMods.length }})
+          {{ l("全部外观", "All Covers") }} ({{ coveredMods.length }})
         </button>
         <button
           type="button"
@@ -476,10 +492,10 @@ onBeforeUnmount(() => {
           :aria-selected="filterMode === 'enabled'"
           @click="filterMode = 'enabled'"
         >
-          已启用 ({{ enabledCoveredCount }})
+          {{ l("已启用", "Enabled") }} ({{ enabledCoveredCount }})
         </button>
       </div>
-      <span class="gallery-tip">点击任意封面可查看大图并快捷启用 / 禁用</span>
+      <span class="gallery-tip">{{ l("点击任意封面可查看大图并快捷启用 / 禁用", "Click any cover to zoom in and quickly enable or disable") }}</span>
     </div>
 
     <div v-if="displayedGalleryMods.length" class="appearance-gallery-scroll">
@@ -491,7 +507,7 @@ onBeforeUnmount(() => {
           type="button"
           class="gallery-poster-card"
           :class="{ 'is-enabled': mod.enabled }"
-          :aria-label="`查看外观：${mod.name}`"
+          :aria-label="l(`查看外观：${mod.name}`, `View cover: ${mod.name}`)"
           @click="emit('openCover', mod)"
         >
           <img
@@ -503,8 +519,8 @@ onBeforeUnmount(() => {
           <span
             v-if="mod.enabled"
             class="gallery-enabled-badge"
-            title="已启用"
-            aria-label="已启用"
+            :title="l('已启用', 'Enabled')"
+            :aria-label="l('已启用', 'Enabled')"
           ></span>
         </button>
       </div>
@@ -513,10 +529,10 @@ onBeforeUnmount(() => {
     <div v-else class="appearance-empty">
       <UiIcon name="gallery" class="appearance-empty-icon" />
       <p v-if="filterMode === 'enabled' && coveredMods.length">
-        当前已启用的防具 MOD 中暂无实机封面。
+        {{ l("当前已启用的防具 MOD 中暂无实机封面。", "None of your currently enabled armor MODs have captured covers yet.") }}
       </p>
       <p v-else>
-        还没有拍摄过防具实机外观封面。点击右上角「一键补拍外观预览」，即可在游戏选档界面全自动拍摄。
+        {{ l("还没有拍摄过防具实机外观封面。点击右上角「一键补拍外观预览」，即可在游戏选档界面全自动拍摄。", "No armor covers captured yet. Click 'Batch Capture Covers' above to auto-capture on MHW's Save Select screen.") }}
       </p>
       <button
         v-if="uncapturedArmorMods.length"
@@ -526,7 +542,7 @@ onBeforeUnmount(() => {
         @click="openBatchGuide"
       >
         <UiIcon name="camera" />
-        <span>开始一键补拍 ({{ uncapturedArmorMods.length }} 套防具)</span>
+        <span>{{ l(`开始一键补拍 (${uncapturedArmorMods.length} 套防具)`, `Start Batch Capture (${uncapturedArmorMods.length} sets)`) }}</span>
       </button>
     </div>
 
@@ -536,19 +552,19 @@ onBeforeUnmount(() => {
         class="guide-backdrop"
         role="dialog"
         aria-modal="true"
-        aria-label="一键补拍外观预览说明"
+        :aria-label="l('一键补拍外观预览说明', 'Batch Cover Capture Guide')"
         @click.self="showBatchGuideModal = false"
       >
         <div class="guide-modal">
           <header class="guide-header">
             <div>
-              <h3>一键补拍外观预览</h3>
-              <p>开始前请先确认以下准备步骤与预计耗时</p>
+              <h3>{{ l("一键补拍外观预览", "Batch Capture Appearance Covers") }}</h3>
+              <p>{{ l("开始前请先确认以下准备步骤与预计耗时", "Review the preparation steps and estimated time before starting") }}</p>
             </div>
             <button
               type="button"
               class="guide-close-btn"
-              aria-label="关闭说明弹窗"
+              :aria-label="l('关闭说明弹窗', 'Close guide')"
               @click="showBatchGuideModal = false"
             >
               <UiIcon name="close" />
@@ -558,50 +574,53 @@ onBeforeUnmount(() => {
           <div class="guide-body">
             <div class="guide-estimate-card">
               <div>
-                <span>待补拍防具</span>
-                <strong>{{ uncapturedArmorMods.length }} 套</strong>
-                <small>已有封面的 {{ armorMods.length - uncapturedArmorMods.length }} 套将自动跳过</small>
+                <span>{{ l("待补拍防具", "Armor Sets to Capture") }}</span>
+                <strong>{{ l(`${uncapturedArmorMods.length} 套`, `${uncapturedArmorMods.length} sets`) }}</strong>
+                <small>{{ l(`已有封面的 ${armorMods.length - uncapturedArmorMods.length} 套将自动跳过`, `${armorMods.length - uncapturedArmorMods.length} already captured will be skipped`) }}</small>
               </div>
               <div>
-                <span>预计花费时间</span>
+                <span>{{ l("预计花费时间", "Estimated Time") }}</span>
                 <strong>{{ estimatedBatchDurationText }}</strong>
-                <small>基于当前 {{ props.settleDelayMs }}ms 稳定延迟估算，视硬盘读取速度略有浮动</small>
+                <small>{{ l(`基于当前 ${props.settleDelayMs}ms 稳定延迟估算，视硬盘读取速度略有浮动`, `Estimated with ${props.settleDelayMs}ms settle delay; varies slightly by disk speed`) }}</small>
               </div>
             </div>
 
             <section class="guide-section">
-              <h4>开始前需要你完成</h4>
+              <h4>{{ l("开始前需要你完成", "Before You Start") }}</h4>
               <ol class="guide-list">
                 <li>
-                  安装实机预览插件（{{
+                  {{ l("安装实机预览插件（", "Install the preview plugin (") }}{{
                     pluginStatus?.pluginInstalled
                       ? pluginStatus.pluginUpToDate
-                        ? "已就绪"
-                        : "有新版可更新"
-                      : "未安装"
-                  }}）。
+                        ? l("已就绪", "Ready")
+                        : l("有新版可更新", "Update available")
+                      : l("未安装", "Not installed")
+                  }}{{ l("）。", ").") }}
                 </li>
                 <li>
-                  打开 MHW，点击「开始游戏」并停留在「选择保存资料」选档界面（即左侧显示存档列表、屏幕右侧清晰显示猎人人物的界面，{{ saveSelectStepStatusText }}）。
+                  {{ l(`打开 MHW，点击「开始游戏」并停留在「选择保存资料」选档界面（即左侧显示存档列表、屏幕右侧清晰显示猎人人物的界面，${saveSelectStepStatusText}）。`, `Launch MHW, click Start Game, and stay on the Select Save Data screen (save list on the left, your hunter clearly visible on the right — ${saveSelectStepStatusText}).`) }}
                 </li>
-                <li>保持游戏窗口不要最小化，拍摄期间不要操作游戏界面。</li>
+                <li>{{ l("保持游戏窗口不要最小化，拍摄期间不要操作游戏界面。", "Keep the game window unminimized and avoid interacting with the game while capturing.") }}</li>
               </ol>
             </section>
 
             <section class="guide-section">
-              <h4>程序将自动执行</h4>
+              <h4>{{ l("程序将自动执行", "What Acumod Does Automatically") }}</h4>
               <p class="guide-summary">
-                程序会自动锁定角色正面站姿，逐套切换未拍防具并截取立绘封面。完成后（或中途点击「中止并回滚」）会自动清理临时文件并还原你原本的外观，全程不修改游戏存档。
+                {{ l("程序会自动锁定角色正面站姿，逐套切换未拍防具并截取立绘封面。完成后（或中途点击「中止并回滚」）会自动清理临时文件并还原你原本的外观，全程不修改游戏存档。", "Acumod locks the hunter's front pose, swaps each uncaptured armor set in memory, and saves clean portrait covers. When finished (or stopped), it restores your original look without touching your save files.") }}
               </p>
             </section>
 
             <p v-if="!uncapturedArmorMods.length" class="guide-notice ok">
-              当前所有防具 MOD 均已拍摄实机封面，无需补拍。
+              {{ l("当前所有防具 MOD 均已拍摄实机封面，无需补拍。", "All armor MODs already have captured covers.") }}
             </p>
             <p v-else-if="!isEngineReadyToShoot" class="guide-notice warn">
               {{
                 pluginStatus?.saveSelectBlockReason ||
-                `${statusBadge.label}。请确认已进入「选择保存资料」界面（屏幕右侧显示人物）且关闭游戏内弹窗后再开始。`
+                l(
+                  `${statusBadge.label}。请确认已进入「选择保存资料」界面（屏幕右侧显示人物）且关闭游戏内弹窗后再开始。`,
+                  `${statusBadge.label}. Please make sure you are on the Select Save Data screen with your hunter visible on the right and no popups open.`,
+                )
               }}
             </p>
           </div>
@@ -611,14 +630,14 @@ onBeforeUnmount(() => {
               type="button"
               class="bar-btn guide-launch-btn"
               :disabled="props.isLaunchingGame"
-              title="通过 Steam 启动怪物猎人：世界"
+              :title="l('通过 Steam 启动怪物猎人：世界', 'Launch Monster Hunter: World via Steam')"
               @click="emit('launchGame')"
             >
               <UiIcon name="play" />
-              <span>{{ props.isLaunchingGame ? "正在启动游戏..." : "打开游戏" }}</span>
+              <span>{{ props.isLaunchingGame ? l("正在启动游戏...", "Launching Game...") : l("打开游戏", "Launch Game") }}</span>
             </button>
             <button type="button" class="bar-btn subtle" @click="showBatchGuideModal = false">
-              取消
+              {{ l("取消", "Cancel") }}
             </button>
             <button
               type="button"
@@ -627,7 +646,7 @@ onBeforeUnmount(() => {
               @click="confirmStartBatchCapture"
             >
               <UiIcon name="camera" />
-              <span>开始一键补拍（{{ uncapturedArmorMods.length }} 套）</span>
+              <span>{{ l(`开始一键补拍（${uncapturedArmorMods.length} 套）`, `Start Capture (${uncapturedArmorMods.length} sets)`) }}</span>
             </button>
           </footer>
         </div>

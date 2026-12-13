@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 interface CategoryFilterOption {
@@ -38,13 +39,16 @@ const searchInputRef = ref<HTMLInputElement | null>(null);
 
 const isSearchExpanded = computed(() => isSearchOpen.value || Boolean(props.searchQuery.trim()));
 
-const sortOptions = [
-  { value: "manual", label: "手动" },
-  { value: "installation", label: "导入顺序" },
-  { value: "name", label: "名称" },
-  { value: "category", label: "分类" },
-  { value: "replacement", label: "替换目标" },
-] as const;
+const sortOptions = computed(
+  () =>
+    [
+      { value: "manual", label: l("手动", "Manual") },
+      { value: "installation", label: l("导入顺序", "Import Order") },
+      { value: "name", label: l("名称", "Name") },
+      { value: "category", label: l("分类", "Category") },
+      { value: "replacement", label: l("替换目标", "Target") },
+    ] as const,
+);
 
 const hasActiveFilter = computed(
   () =>
@@ -56,16 +60,29 @@ const hasActiveFilter = computed(
 const filterSummary = computed(() => {
   const labels: string[] = [];
   if (props.categoryFilter !== "all") {
-    labels.push(props.categories.find((category) => category.id === props.categoryFilter)?.label ?? "分类");
+    labels.push(
+      props.categories.find((category) => category.id === props.categoryFilter)?.label ??
+        l("分类", "Category"),
+    );
   }
-  if (props.statusFilter !== "all") labels.push(props.statusFilter === "enabled" ? "已启用" : "未启用");
-  if (props.conflictFilter !== "all") labels.push(props.conflictFilter === "conflict" ? "有冲突" : "无冲突");
-  return labels.length ? labels.join(" · ") : "全部 MOD";
+  if (props.statusFilter !== "all") {
+    labels.push(
+      props.statusFilter === "enabled" ? l("已启用", "Enabled") : l("未启用", "Disabled"),
+    );
+  }
+  if (props.conflictFilter !== "all") {
+    labels.push(
+      props.conflictFilter === "conflict" ? l("有冲突", "Conflicting") : l("无冲突", "No Conflicts"),
+    );
+  }
+  return labels.length ? labels.join(" · ") : l("全部 MOD", "All MODs");
 });
 
 const sortSummary = computed(() => {
-  const label = sortOptions.find((option) => option.value === props.sort)?.label ?? "手动";
-  return props.sort === "manual" ? label : `${label} · ${props.sortDirection === "asc" ? "升序" : "降序"}`;
+  const label = sortOptions.value.find((option) => option.value === props.sort)?.label ?? l("手动", "Manual");
+  return props.sort === "manual"
+    ? label
+    : `${label} · ${props.sortDirection === "asc" ? l("升序", "Asc") : l("降序", "Desc")}`;
 });
 
 function openSearch() {
@@ -126,8 +143,8 @@ function toggleSortDirection() {
       <button
         type="button"
         class="search-trigger"
-        title="搜索 MOD（名称、备注或替换目标）"
-        aria-label="搜索 MOD"
+        :title="l('搜索 MOD（名称、备注或替换目标）', 'Search MODs (name, note, or target)')"
+        :aria-label="l('搜索 MOD', 'Search MODs')"
         @click.stop="openSearch"
       >
         <UiIcon name="search" />
@@ -137,21 +154,21 @@ function toggleSortDirection() {
         :value="props.searchQuery"
         type="search"
         :tabindex="isSearchExpanded ? 0 : -1"
-        placeholder="搜索名称、备注或替换目标"
+        :placeholder="l('搜索名称、备注或替换目标', 'Search name, note, or target')"
         @input="updateSearchQuery"
         @blur="handleSearchBlur"
         @keydown.esc.stop="handleSearchEsc"
       />
     </div>
 
-    <div class="toolbar-disclosure-row" aria-label="MOD 筛选与排序">
+    <div class="toolbar-disclosure-row" :aria-label="l('MOD 筛选与排序', 'Filter & sort MODs')">
       <section class="toolbar-disclosure" :class="{ expanded: expandedSection === 'filter' }">
         <button
           type="button"
           class="toolbar-icon-trigger"
           :class="{ 'has-active': hasActiveFilter, active: expandedSection === 'filter' }"
-          :title="`筛选：${filterSummary}`"
-          :aria-label="`筛选：${filterSummary}`"
+          :title="l(`筛选：${filterSummary}`, `Filter: ${filterSummary}`)"
+          :aria-label="l(`筛选：${filterSummary}`, `Filter: ${filterSummary}`)"
           :aria-expanded="expandedSection === 'filter'"
           aria-controls="mod-filter-panel"
           @click="toggleSection('filter')"
@@ -163,28 +180,28 @@ function toggleSortDirection() {
         <div v-if="expandedSection === 'filter'" id="mod-filter-panel" class="toolbar-popover filter-popover">
           <div class="filter-grid">
             <label class="filter-select">
-              <span>分类</span>
+              <span>{{ l("分类", "Category") }}</span>
               <select :value="props.categoryFilter" @change="updateCategoryFilter">
-                <option value="all">全部分类</option>
+                <option value="all">{{ l("全部分类", "All categories") }}</option>
                 <option v-for="category in props.categories" :key="category.id" :value="category.id">
                   {{ category.label }}
                 </option>
               </select>
             </label>
             <label class="filter-select">
-              <span>状态</span>
+              <span>{{ l("状态", "Status") }}</span>
               <select :value="props.statusFilter" @change="updateStatusFilter">
-                <option value="all">全部状态</option>
-                <option value="enabled">已启用</option>
-                <option value="disabled">未启用</option>
+                <option value="all">{{ l("全部状态", "All statuses") }}</option>
+                <option value="enabled">{{ l("已启用", "Enabled") }}</option>
+                <option value="disabled">{{ l("未启用", "Disabled") }}</option>
               </select>
             </label>
             <label class="filter-select">
-              <span>冲突</span>
+              <span>{{ l("冲突", "Conflicts") }}</span>
               <select :value="props.conflictFilter" @change="updateConflictFilter">
-                <option value="all">全部冲突</option>
-                <option value="conflict">存在冲突</option>
-                <option value="normal">无冲突</option>
+                <option value="all">{{ l("全部冲突", "All") }}</option>
+                <option value="conflict">{{ l("存在冲突", "Conflicting") }}</option>
+                <option value="normal">{{ l("无冲突", "No conflicts") }}</option>
               </select>
             </label>
           </div>
@@ -195,7 +212,7 @@ function toggleSortDirection() {
             :disabled="props.isCategoryAction"
             @click="$emit('manageCategories')"
           >
-            <UiIcon name="settings" />管理分类
+            <UiIcon name="settings" />{{ l("管理分类", "Manage Categories") }}
           </button>
         </div>
       </section>
@@ -205,8 +222,8 @@ function toggleSortDirection() {
           type="button"
           class="toolbar-icon-trigger"
           :class="{ active: expandedSection === 'sort' }"
-          :title="`排序：${sortSummary}`"
-          :aria-label="`排序：${sortSummary}`"
+          :title="l(`排序：${sortSummary}`, `Sort: ${sortSummary}`)"
+          :aria-label="l(`排序：${sortSummary}`, `Sort: ${sortSummary}`)"
           :aria-expanded="expandedSection === 'sort'"
           aria-controls="mod-sort-panel"
           @click="toggleSection('sort')"
@@ -215,7 +232,7 @@ function toggleSortDirection() {
         </button>
 
         <div v-if="expandedSection === 'sort'" id="mod-sort-panel" class="toolbar-popover sort-popover">
-          <div class="sort-option-group" role="group" aria-label="浏览排序方式">
+          <div class="sort-option-group" role="group" :aria-label="l('浏览排序方式', 'Sort mode')">
             <button
               v-for="option in sortOptions"
               :key="option.value"
@@ -234,21 +251,21 @@ function toggleSortDirection() {
               type="button"
               class="sort-setting-button"
               :disabled="props.sort === 'manual'"
-              :aria-label="props.sortDirection === 'asc' ? '当前升序，点击切换倒序' : '当前倒序，点击切换升序'"
+              :aria-label="props.sortDirection === 'asc' ? l('当前升序，点击切换倒序', 'Ascending — click to switch to descending') : l('当前倒序，点击切换升序', 'Descending — click to switch to ascending')"
               @click="toggleSortDirection"
             >
               <UiIcon :name="props.sortDirection === 'asc' ? 'arrowUp' : 'arrowDown'" />
-              {{ props.sortDirection === 'asc' ? '升序' : '降序' }}
+              {{ props.sortDirection === 'asc' ? l("升序", "Asc") : l("降序", "Desc") }}
             </button>
             <button
               type="button"
               class="sort-setting-button"
               :class="{ active: props.prioritizeBranchGroups }"
               :aria-pressed="props.prioritizeBranchGroups"
-              title="仅影响自动排序"
+              :title="l('仅影响自动排序', 'Affects auto-sorting only')"
               @click="$emit('updatePrioritizeBranchGroups', !props.prioritizeBranchGroups)"
             >
-              分支组优先
+              {{ l("分支组优先", "Groups First") }}
             </button>
           </div>
 
@@ -259,7 +276,7 @@ function toggleSortDirection() {
               :disabled="props.sort === 'manual' || props.isOrderAction"
               @click="$emit('applySort')"
             >
-              应用当前排序到手动排序
+              {{ l("应用当前排序到手动排序", "Apply Sort to Manual Order") }}
             </button>
           </div>
         </div>

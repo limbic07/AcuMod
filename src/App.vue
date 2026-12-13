@@ -46,16 +46,27 @@ import {
   detectGameDirectory,
   getGameDirectoryStatus,
   getGameTextSettings,
+  getUiLanguageSettings,
   launchGameViaSteam,
   saveGameDirectory,
   saveGameTextLanguage,
+  saveUiLanguage,
   type GameDirectoryStatus,
+  type UiLanguage,
 } from "./api/game";
 import {
   localizeGameText,
   localizeGameTexts,
   type GameTextLanguage,
 } from "./domain/gameText";
+import {
+  applyUiLanguage,
+  l,
+  localizeBackendText,
+  localizeCategoryName,
+  localizeDomainTerm,
+  uiLanguage,
+} from "./i18n";
 import {
   analyzeImportSources,
   applyModPreset,
@@ -169,12 +180,14 @@ const selectedLegacyBoxModuleId = ref("");
 const appError = ref("");
 const gameError = ref("");
 const gameTextError = ref("");
+const uiLanguageError = ref("");
 const modLibraryError = ref("");
 const legacyBoxError = ref("");
 const deploymentError = ref("");
 const isLoadingApp = ref(false);
 const isLoadingGame = ref(false);
 const isSavingGameTextLanguage = ref(false);
+const isSavingUiLanguage = ref(false);
 const isLoadingModLibrary = ref(false);
 const isRefreshingModViews = ref(false);
 const isScanningLegacyBox = ref(false);
@@ -233,10 +246,13 @@ const activeOperation = ref<OperationProgress | null>(null);
 function userFacingError(error: unknown) {
   const message = (error instanceof Error ? error.message : String(error)).trim();
   if (message) {
-    return message;
+    return localizeBackendText(message);
   }
   console.error(error);
-  return "操作失败，请检查输入内容、文件权限和游戏目录设置。";
+  return l(
+    "操作失败，请检查输入内容、文件权限和游戏目录设置。",
+    "Operation failed. Please check your input, file permissions, and game directory settings.",
+  );
 }
 
 function requestConfirmation(request: ConfirmationRequest): Promise<boolean> {
@@ -257,13 +273,19 @@ function finishConfirmation(confirmed: boolean) {
 }
 
 const statusBarDefaultText = computed(() => {
-  const base = `${installedMods.value.length} 个已安装 · ${enabledModCount.value} 个已启用`;
+  const base = l(
+    `${installedMods.value.length} 个已安装 · ${enabledModCount.value} 个已启用`,
+    `${installedMods.value.length} installed · ${enabledModCount.value} enabled`,
+  );
   if (
     activeView.value === "library" &&
     installedMods.value.length > 0 &&
     displayedInstalledMods.value.length !== installedMods.value.length
   ) {
-    return `${base} · 筛选显示 ${displayedInstalledMods.value.length} / ${installedMods.value.length}`;
+    return l(
+      `${base} · 筛选显示 ${displayedInstalledMods.value.length} / ${installedMods.value.length}`,
+      `${base} · Showing ${displayedInstalledMods.value.length} / ${installedMods.value.length}`,
+    );
   }
   return base;
 });
@@ -295,14 +317,14 @@ function dismissStatusBarNotice() {
 
 const gameStatusMessage = computed(() => {
   if (!gameStatus.value) {
-    return "Loading...";
+    return l("正在读取...", "Loading...");
   }
   if (gameStatus.value.isValid) {
-    return "游戏目录可用。";
+    return l("游戏目录可用。", "Game directory is ready.");
   }
   return gameStatus.value.isConfigured
-    ? "已保存的游戏目录当前不可用，请重新设置。"
-    : "尚未设置游戏目录。";
+    ? l("已保存的游戏目录当前不可用，请重新设置。", "The saved game directory is currently unavailable. Please configure it again.")
+    : l("尚未设置游戏目录。", "Game directory not configured yet.");
 });
 
 function localizedGameText(value: string) {
@@ -311,13 +333,13 @@ function localizedGameText(value: string) {
 
 function legacyBoxDeploymentLabel(mod: LegacyBoxMod) {
   const labels = {
-    fullyMatched: "文件完全一致",
-    partiallyMatched: "部分文件一致",
-    notDeployed: "未检测到部署",
-    different: "文件不一致",
-    unavailable: "无法核验",
+    fullyMatched: l("文件完全一致", "All files match"),
+    partiallyMatched: l("部分文件一致", "Partially matched"),
+    notDeployed: l("未检测到部署", "Not deployed"),
+    different: l("文件不一致", "Files differ"),
+    unavailable: l("无法核验", "Unavailable"),
   } as const;
-  return labels[mod.deployment.status] ?? "无法核验";
+  return labels[mod.deployment.status] ?? l("无法核验", "Unavailable");
 }
 
 function legacyBoxDeploymentClass(mod: LegacyBoxMod) {
@@ -331,7 +353,9 @@ function legacyBoxDeploymentClass(mod: LegacyBoxMod) {
 }
 
 function legacyBoxRecordLabel(mod: LegacyBoxMod) {
-  return mod.boxEnabled ? "盒子记录：已启用" : "盒子记录：未启用";
+  return mod.boxEnabled
+    ? l("盒子记录：已启用", "Box record: Enabled")
+    : l("盒子记录：未启用", "Box record: Disabled");
 }
 
 function selectAllLegacyBoxMods() {
@@ -384,12 +408,26 @@ function categoryLabel(category: ModCategory) {
   const parent = category.parentId
     ? modCategories.value.find((candidate) => candidate.id === category.parentId)
     : null;
-  return parent ? `${parent.name}·${category.name}` : category.name;
+  const selfName = localizeCategoryName(category.name);
+  return parent ? `${localizeCategoryName(parent.name)}·${selfName}` : selfName;
+}
+
+function rawCategoryRootName(category: ModCategory) {
+  const parent = category.parentId
+    ? modCategories.value.find((candidate) => candidate.id === category.parentId)
+    : null;
+  return (parent?.name ?? category.name).trim() || "未分类";
 }
 
 function visibleModCategories(mod: InstalledModSummary) {
   return mod.categories.length
     ? mod.categories.map((category) => categoryLabel(category))
+    : [l("未分类", "Uncategorized")];
+}
+
+function rawModCategoryRoots(mod: InstalledModSummary) {
+  return mod.categories.length
+    ? mod.categories.map((category) => rawCategoryRootName(category))
     : ["未分类"];
 }
 
@@ -450,6 +488,7 @@ const filteredInstalledMods = computed(() => {
       installedMod.note,
       modBranchGroups.value.find((group) => group.modIds.includes(installedMod.id))?.name ?? "",
       ...visibleModCategories(installedMod),
+      ...installedMod.categories.map((category) => category.name),
       ...installedMod.modelReplacements.flatMap((replacement) => [
         replacement.modelKind,
         replacement.subKind,
@@ -568,6 +607,7 @@ function sortInstalledModsForLibrary(
     const categoryNames = [...new Set(allMembers.flatMap(visibleModCategories))].sort(
       compareNaturalText,
     );
+    const rawCategoryRoots = [...new Set(allMembers.flatMap(rawModCategoryRoots))];
     const replacements = [...new Set(allMembers.map(summarizeModReplacements).filter(Boolean))]
       .sort(compareNaturalText)
       .join("、");
@@ -575,7 +615,7 @@ function sortInstalledModsForLibrary(
       groupId: group.id,
       name: group.name,
       categories: categoryNames.join("、"),
-      categoryRank: categorySortRank(categoryNames),
+      categoryRank: categorySortRank(rawCategoryRoots),
       replacements,
       armorMenuOrder: earliestArmorMenuOrder(
         allMembers.flatMap((mod) => mod.modelReplacements),
@@ -594,7 +634,7 @@ function sortInstalledModsForLibrary(
       groupId: null,
       name: mod.name,
       categories: categoryNames.join("、"),
-      categoryRank: categorySortRank(categoryNames),
+      categoryRank: categorySortRank(rawModCategoryRoots(mod)),
       replacements: summarizeModReplacements(mod),
       armorMenuOrder: earliestArmorMenuOrder(mod.modelReplacements),
       installedAtUnixSeconds: mod.installedAtUnixSeconds,
@@ -781,24 +821,24 @@ const visibleRemapWarnings = computed(() =>
 
 function modelKindLabel(modelKind: string) {
   const labels: Record<string, string> = {
-    weapon: "武器",
-    armor: "防具",
-    hair: "发型",
-    palicoWeapon: "随从武器",
-    palicoArmor: "随从防具",
-    kinsect: "猎虫",
-    pendant: "挂件",
+    weapon: l("武器", "Weapon"),
+    armor: l("防具", "Armor"),
+    hair: l("发型", "Hairstyle"),
+    palicoWeapon: l("随从武器", "Palico Weapon"),
+    palicoArmor: l("随从防具", "Palico Armor"),
+    kinsect: l("猎虫", "Kinsect"),
+    pendant: l("挂件", "Pendant"),
     npc: "NPC",
-    slinger: "投射器",
-    voice: "人物语音",
-    weaponVoice: "武器语音",
-    plugin: "插件",
-    face: "脸型",
-    monster: "怪物",
-    poogie: "噗吱猪服装",
-    furniture: "家具",
-    playerAccessory: "玩家附件",
-    palicoAccessory: "随从附件",
+    slinger: l("投射器", "Slinger"),
+    voice: l("人物语音", "Voice"),
+    weaponVoice: l("武器语音", "Weapon SFX"),
+    plugin: l("插件", "Plugin"),
+    face: l("脸型", "Face"),
+    monster: l("怪物", "Monster"),
+    poogie: l("噗吱猪服装", "Poogie Outfit"),
+    furniture: l("家具", "Furniture"),
+    playerAccessory: l("玩家附件", "Player Accessory"),
+    palicoAccessory: l("随从附件", "Palico Accessory"),
   };
 
   return labels[modelKind] ?? modelKind;
@@ -806,19 +846,25 @@ function modelKindLabel(modelKind: string) {
 
 function summarizeModReplacements(mod: InstalledModSummary) {
   if (!mod.modelReplacements.length) {
-    return "未识别到游戏内替换目标";
+    return l("未识别到游戏内替换目标", "No recognized replacement target");
   }
 
   const summaries = mod.modelReplacements.map((replacement) => {
     const target = summarizeModelNames(replacement);
-    return `${modelKindLabel(replacement.modelKind)}：${target}`;
+    return l(
+      `${modelKindLabel(replacement.modelKind)}：${target}`,
+      `${modelKindLabel(replacement.modelKind)}: ${target}`,
+    );
   });
   const visibleSummaries = summaries.slice(0, 2);
   const remainingCount = summaries.length - visibleSummaries.length;
 
   return remainingCount > 0
-    ? `${visibleSummaries.join("；")}；另有 ${remainingCount} 项`
-    : visibleSummaries.join("；");
+    ? l(
+        `${visibleSummaries.join("；")}；另有 ${remainingCount} 项`,
+        `${visibleSummaries.join("; ")}; +${remainingCount} more`,
+      )
+    : visibleSummaries.join(l("；", "; "));
 }
 
 function summarizeModelNames(replacement: ModelReplacement) {
@@ -828,8 +874,8 @@ function summarizeModelNames(replacement: ModelReplacement) {
 
   if (!replacement.displayNames.length) {
     return replacement.recognitionSource === "pathPattern"
-      ? "当前 ID 表暂无名称，已按资源路径识别"
-      : "已识别模型 ID，当前无可用游戏名称";
+      ? l("当前 ID 表暂无名称，已按资源路径识别", "Recognized by asset path (unnamed in ID table)")
+      : l("已识别模型 ID，当前无可用游戏名称", "Model ID recognized (no in-game name available)");
   }
 
   const visibleNames = localizeGameTexts(
@@ -838,8 +884,11 @@ function summarizeModelNames(replacement: ModelReplacement) {
   );
   const remainingCount = replacement.displayNames.length - visibleNames.length;
   return remainingCount > 0
-    ? `${visibleNames.join("、")}，另有 ${remainingCount} 个共用模型名称`
-    : visibleNames.join("、");
+    ? l(
+        `${visibleNames.join("、")}，另有 ${remainingCount} 个共用模型名称`,
+        `${visibleNames.join(", ")} (+${remainingCount} shared)`,
+      )
+    : visibleNames.join(l("、", ", "));
 }
 
 function armorSetTargetLabel(target: { displayNames: string[]; modelId: string }) {
@@ -879,6 +928,34 @@ async function loadGameTextSettings() {
     gameTextError.value = "";
   } catch (error) {
     gameTextError.value = userFacingError(error);
+  }
+}
+
+async function loadUiLanguageSettings() {
+  try {
+    const res = await getUiLanguageSettings();
+    applyUiLanguage(res.language);
+    uiLanguageError.value = "";
+  } catch (error) {
+    uiLanguageError.value = userFacingError(error);
+  }
+}
+
+async function updateUiLanguage(event: Event) {
+  const language = (event.target as HTMLSelectElement).value as UiLanguage;
+  const previousLanguage = uiLanguage.value;
+  applyUiLanguage(language);
+  isSavingUiLanguage.value = true;
+  uiLanguageError.value = "";
+
+  try {
+    const saved = await saveUiLanguage(language);
+    applyUiLanguage(saved.language);
+  } catch (error) {
+    applyUiLanguage(previousLanguage);
+    uiLanguageError.value = userFacingError(error);
+  } finally {
+    isSavingUiLanguage.value = false;
   }
 }
 
@@ -971,7 +1048,12 @@ async function handleAgentWorkspaceChanged() {
 
 async function refreshCurrentWorkspace() {
   if (activeView.value === "settings") {
-    await Promise.all([loadGameStatus(), loadGameTextSettings(), loadAppInfo()]);
+    await Promise.all([
+      loadGameStatus(),
+      loadUiLanguageSettings(),
+      loadGameTextSettings(),
+      loadAppInfo(),
+    ]);
     return;
   }
 
@@ -1135,7 +1217,10 @@ async function createCategory(name: string, parentId: string | null) {
         categoryIds: [...new Set([...targets[0].categoryIds, category.id])],
       });
       if (!shouldCloseDialog) {
-        categoryError.value = "分类已创建，但未能应用到目标 MOD。";
+        categoryError.value = l(
+          "分类已创建，但未能应用到目标 MOD。",
+          "Category created, but failed to apply it to the target MOD.",
+        );
       }
     } else if (targets.length > 1) {
       shouldCloseDialog = await saveModCategoryAssignments(
@@ -1146,7 +1231,10 @@ async function createCategory(name: string, parentId: string | null) {
         "branch-group-category",
       );
       if (!shouldCloseDialog) {
-        categoryError.value = "分类已创建，但未能应用到目标分支组。";
+        categoryError.value = l(
+          "分类已创建，但未能应用到目标分支组。",
+          "Category created, but failed to apply it to the target variant group.",
+        );
       }
     }
   } catch (error) {
@@ -1191,11 +1279,17 @@ async function renameCategory(categoryId: string, name: string) {
 async function deleteCategory(category: ModCategory) {
   const hasChildren = modCategories.value.some((candidate) => candidate.parentId === category.id);
   const shouldDelete = await requestConfirmation({
-    title: "删除分类",
+    title: l("删除分类", "Delete Category"),
     message: hasChildren
-      ? `删除“${categoryLabel(category)}”后，使用它的 MOD 将移除此分类；其子分类会保留并成为顶级分类。`
-      : `删除“${categoryLabel(category)}”后，使用它的 MOD 将移除此分类。`,
-    confirmLabel: "删除分类",
+      ? l(
+          `删除“${categoryLabel(category)}”后，使用它的 MOD 将移除此分类；其子分类会保留并成为顶级分类。`,
+          `Deleting "${categoryLabel(category)}" will remove it from assigned MODs. Subcategories will be kept as top-level categories.`,
+        )
+      : l(
+          `删除“${categoryLabel(category)}”后，使用它的 MOD 将移除此分类。`,
+          `Deleting "${categoryLabel(category)}" will remove it from all assigned MODs.`,
+        ),
+    confirmLabel: l("删除分类", "Delete category"),
     tone: "danger",
   });
   if (!shouldDelete) {
@@ -1321,7 +1415,7 @@ async function applyCurrentSortAsManualOrder() {
     const result = await replaceModLibraryOrder(completeOrder);
     applyInstalledModOrderInMemory(result.manualModIds);
     modSort.value = "manual";
-    batchOperationSummary.value = result.message;
+    batchOperationSummary.value = localizeBackendText(result.message);
     modLibraryError.value = "";
   } catch (error) {
     modLibraryError.value = userFacingError(error);
@@ -1404,7 +1498,11 @@ function selectedDialogPaths(value: string | string[] | null): string[] {
 
 async function chooseGameDirectory() {
   const selected = selectedDialogPath(
-    await open({ title: "选择 Monster Hunter World 游戏目录", directory: true, multiple: false }),
+    await open({
+      title: l("选择 Monster Hunter World 游戏目录", "Select Monster Hunter: World Game Directory"),
+      directory: true,
+      multiple: false,
+    }),
   );
   if (selected) {
     manualPath.value = selected;
@@ -1413,7 +1511,11 @@ async function chooseGameDirectory() {
 
 async function chooseLegacyBoxDirectory() {
   const selected = selectedDialogPath(
-    await open({ title: "选择狩技 MOD 盒子目录", directory: true, multiple: false }),
+    await open({
+      title: l("选择狩技 MOD 盒子目录", "Select Legacy Shouji MOD Box Directory"),
+      directory: true,
+      multiple: false,
+    }),
   );
   if (selected) {
     legacyBoxPath.value = selected;
@@ -1481,10 +1583,10 @@ async function startAnalyzeImportPaths(paths: string[]) {
 async function chooseModArchivesForModal() {
   const selected = selectedDialogPaths(
     await open({
-      title: "选择 MOD 压缩包（可多选）",
+      title: l("选择 MOD 压缩包（可多选）", "Select MOD Archives (Multiple Allowed)"),
       directory: false,
       multiple: true,
-      filters: [{ name: "MOD 压缩包", extensions: ["zip", "7z", "rar"] }],
+      filters: [{ name: l("MOD 压缩包", "MOD Archives"), extensions: ["zip", "7z", "rar"] }],
     }),
   );
   if (selected.length) {
@@ -1494,7 +1596,11 @@ async function chooseModArchivesForModal() {
 
 async function chooseModFolderForModal() {
   const selected = selectedDialogPath(
-    await open({ title: "选择 MOD 文件夹", directory: true, multiple: false }),
+    await open({
+      title: l("选择 MOD 文件夹", "Select MOD Folder"),
+      directory: true,
+      multiple: false,
+    }),
   );
   if (selected) {
     await startAnalyzeImportPaths([selected]);
@@ -1522,7 +1628,7 @@ async function handleConfirmImportSession(request: ExecuteImportSessionRequest) 
     importSessionPlan.value = null;
     await loadModLibraryStatus();
     await loadModViewsFromSnapshot();
-    batchOperationSummary.value = result.message;
+    batchOperationSummary.value = localizeBackendText(result.message);
     activeView.value = "library";
   } catch (error) {
     importSessionError.value = userFacingError(error);
@@ -1538,7 +1644,10 @@ async function createBranchGroupFromMods(mods: InstalledModSummary[]) {
   isUpdatingBranchGroups.value = true;
   try {
     const modIds = mods.map((mod) => mod.id);
-    const group = await createModBranchGroup(`${mods[0].name} 分支组`, modIds);
+    const group = await createModBranchGroup(
+      l(`${mods[0].name} 分支组`, `${mods[0].name} Variant Group`),
+      modIds,
+    );
     mergeCreatedBranchGroup(group);
     deploymentError.value = "";
   } catch (error) {
@@ -1596,7 +1705,10 @@ async function createSuggestedBranchGroups(
       mergeCreatedBranchGroup(group);
       createdCount += 1;
     }
-    batchOperationSummary.value = `已创建 ${createdCount} 个 MOD 分支组。`;
+    batchOperationSummary.value = l(
+      `已创建 ${createdCount} 个 MOD 分支组。`,
+      `Created ${createdCount} MOD variant groups.`,
+    );
     isBranchSuggestionOpen.value = false;
   } catch (error) {
     branchSuggestionError.value = userFacingError(error);
@@ -1678,7 +1790,7 @@ async function importSelectedLegacyBoxMods() {
     await loadModLibraryStatus();
     await loadModViewsFromSnapshot();
     if (result.importedCount > 0 && result.failedCount === 0) {
-      batchOperationSummary.value = result.message;
+      batchOperationSummary.value = localizeBackendText(result.message);
       activeView.value = "library";
     }
   } catch (error) {
@@ -1720,11 +1832,14 @@ async function enableInstalledMod(mod: InstalledModSummary) {
     const plan = await previewEnableMod(mod.id);
     if (plan.requiresOverwriteConfirmation) {
       const shouldOverwrite = await requestConfirmation({
-        title: "确认覆盖未纳管的游戏目录文件",
-        message: `启用“${mod.name}”会覆盖游戏目录中并非由 Acumod 记录的文件；覆盖后无法自动恢复原文件。`,
-        details: plan.warnings.slice(0, 12),
-        confirmLabel: "确认覆盖并启用",
-        cancelLabel: "暂不启用",
+        title: l("确认覆盖未纳管的游戏目录文件", "Confirm Overwriting Unmanaged Game Files"),
+        message: l(
+          `启用“${mod.name}”会覆盖游戏目录中并非由 Acumod 记录的文件；覆盖后无法自动恢复原文件。`,
+          `Enabling "${mod.name}" will overwrite files in the game directory that are not tracked by Acumod. Original files cannot be restored automatically.`,
+        ),
+        details: plan.warnings.slice(0, 12).map(localizeBackendText),
+        confirmLabel: l("确认覆盖并启用", "Overwrite & enable"),
+        cancelLabel: l("暂不启用", "Cancel"),
         tone: "danger",
       });
       if (!shouldOverwrite) {
@@ -1736,11 +1851,14 @@ async function enableInstalledMod(mod: InstalledModSummary) {
         plan.conflicts.flatMap((conflict) => conflict.conflictFiles),
       ).size;
       const shouldEnable = await requestConfirmation({
-        title: "确认启用冲突 MOD",
-        message: `“${mod.name}”与 ${plan.conflicts.length} 个已启用 MOD 存在 ${conflictFileCount} 个冲突文件。启用后，该 MOD 将获得更高优先级并覆盖这些文件。`,
+        title: l("确认启用冲突 MOD", "Confirm Enabling Conflicting MOD"),
+        message: l(
+          `“${mod.name}”与 ${plan.conflicts.length} 个已启用 MOD 存在 ${conflictFileCount} 个冲突文件。启用后，该 MOD 将获得更高优先级并覆盖这些文件。`,
+          `"${mod.name}" conflicts with ${plan.conflicts.length} enabled MOD(s) on ${conflictFileCount} file(s). Enabling it gives it higher priority and overwrites those files.`,
+        ),
         conflicts: plan.conflicts,
-        confirmLabel: "确认启用",
-        cancelLabel: "暂不启用",
+        confirmLabel: l("确认启用", "Enable anyway"),
+        cancelLabel: l("暂不启用", "Cancel"),
       });
       if (!shouldEnable) {
         return;
@@ -1772,9 +1890,9 @@ async function disableInstalledMod(mod: InstalledModSummary) {
 
 function batchActionLabel(action: BatchModAction) {
   const labels: Record<BatchModAction, string> = {
-    enable: "启用",
-    disable: "禁用",
-    uninstall: "卸载",
+    enable: l("启用", "enable"),
+    disable: l("禁用", "disable"),
+    uninstall: l("卸载", "uninstall"),
   };
   return labels[action];
 }
@@ -1795,7 +1913,11 @@ async function updateInstalledModsInBatch(
         const plan = await previewEnableMod(mod.id);
         if (plan.requiresOverwriteConfirmation) {
           overwriteWarnings.push(
-            `${mod.name}：${plan.warnings[0] ?? "会覆盖游戏目录中未由 Acumod 记录的文件"}`,
+            `${mod.name}: ${
+              plan.warnings[0]
+                ? localizeBackendText(plan.warnings[0])
+                : l("会覆盖游戏目录中未由 Acumod 记录的文件", "Will overwrite unmanaged files in the game directory")
+            }`,
           );
         }
       } catch {
@@ -1804,11 +1926,14 @@ async function updateInstalledModsInBatch(
     }
     if (overwriteWarnings.length) {
       const shouldOverwrite = await requestConfirmation({
-        title: "确认批量覆盖未纳管文件",
-        message: `有 ${overwriteWarnings.length} 个 MOD 启用时会覆盖游戏目录中并非由 Acumod 记录的文件，覆盖后无法自动恢复。`,
+        title: l("确认批量覆盖未纳管文件", "Confirm Batch Overwrite of Unmanaged Files"),
+        message: l(
+          `有 ${overwriteWarnings.length} 个 MOD 启用时会覆盖游戏目录中并非由 Acumod 记录的文件，覆盖后无法自动恢复。`,
+          `${overwriteWarnings.length} MOD(s) will overwrite unmanaged files in the game directory. Original files cannot be restored automatically.`,
+        ),
         details: overwriteWarnings.slice(0, 12),
-        confirmLabel: "确认覆盖并批量启用",
-        cancelLabel: "取消",
+        confirmLabel: l("确认覆盖并批量启用", "Overwrite & enable all"),
+        cancelLabel: l("取消", "Cancel"),
         tone: "danger",
       });
       if (!shouldOverwrite) {
@@ -1822,17 +1947,27 @@ async function updateInstalledModsInBatch(
     const localFileCount = mods.reduce((total, mod) => total + mod.fileCount, 0);
     const detailNames = mods.slice(0, 8).map((mod) => mod.name);
     if (mods.length > detailNames.length) {
-      detailNames.push(`另有 ${mods.length - detailNames.length} 个 MOD`);
+      detailNames.push(
+        l(
+          `另有 ${mods.length - detailNames.length} 个 MOD`,
+          `+${mods.length - detailNames.length} more MODs`,
+        ),
+      );
     }
     const shouldUninstall = await requestConfirmation({
-      title: "确认批量卸载 MOD",
-      message:
+      title: l("确认批量卸载 MOD", "Confirm Batch Uninstall"),
+      message: l(
         `将从 Acumod 本地库卸载 ${mods.length} 个 MOD，共 ${localFileCount} 个本地文件。` +
-        (enabledCount
-          ? `其中 ${enabledCount} 个当前已启用，会先按部署记录清理游戏目录。`
-          : ""),
+          (enabledCount
+            ? `其中 ${enabledCount} 个当前已启用，会先按部署记录清理游戏目录。`
+            : ""),
+        `Uninstall ${mods.length} MOD(s) (${localFileCount} local files) from Acumod.` +
+          (enabledCount
+            ? ` ${enabledCount} currently enabled MOD(s) will be cleaned from the game directory first.`
+            : ""),
+      ),
       details: detailNames,
-      confirmLabel: `卸载 ${mods.length} 个 MOD`,
+      confirmLabel: l(`卸载 ${mods.length} 个 MOD`, `Uninstall ${mods.length} MOD(s)`),
       tone: "danger",
     });
     if (!shouldUninstall) {
@@ -1850,16 +1985,20 @@ async function updateInstalledModsInBatch(
     );
     const warningItems = result.items.filter((item) => item.warnings.length);
     batchOperationSummary.value =
-      result.message +
+      localizeBackendText(result.message) +
       (warningItems.length
-        ? ` ${warningItems.map((item) => item.name).join("、")} 产生了操作提示。`
+        ? l(
+            ` ${warningItems.map((item) => item.name).join("、")} 产生了操作提示。`,
+            ` Notes were reported for: ${warningItems.map((item) => item.name).join(", ")}.`,
+          )
         : "");
 
     const failedItems = result.items.filter((item) => item.status === "failed");
     if (failedItems.length) {
-      deploymentError.value =
-        `以下 MOD 未能完成批量${batchActionLabel(action)}：` +
-        failedItems.map((item) => item.name).join("、");
+      deploymentError.value = l(
+        `以下 MOD 未能完成批量${batchActionLabel(action)}：${failedItems.map((item) => item.name).join("、")}`,
+        `Failed to batch-${batchActionLabel(action)}: ${failedItems.map((item) => item.name).join(", ")}`,
+      );
     }
 
     if (action === "uninstall") {
@@ -1913,14 +2052,19 @@ function remapTargetOptionLabel(group: ModelRemapGroup, targetId: string) {
     ? localizedGameText(target.displayNames[0])
     : target.modelId;
   const sharedCount = Math.max(target.displayNames.length - 1, 0);
-  return sharedCount ? `${displayName} 等 ${target.displayNames.length} 个名称 · ${target.modelId}` : `${displayName} · ${target.modelId}`;
+  return sharedCount
+    ? l(
+        `${displayName} 等 ${target.displayNames.length} 个名称 · ${target.modelId}`,
+        `${displayName} (+${sharedCount} names) · ${target.modelId}`,
+      )
+    : `${displayName} · ${target.modelId}`;
 }
 
 function remapGroupSourceLabel(group: ModelRemapGroup) {
   if (group.modelKind === "armor") {
     return armorSetTargetLabel({
       displayNames: group.sourceDisplayNames,
-      modelId: group.sourceModelIds[0] ?? "未知 ID",
+      modelId: group.sourceModelIds[0] ?? l("未知 ID", "Unknown ID"),
     });
   }
 
@@ -2026,7 +2170,7 @@ async function applySelectedRemap() {
     selectedRemapTargetId.value === MANUAL_SLINGER_TARGET &&
     !manualSlingerTargetId.value.trim()
   ) {
-    remapError.value = "请输入飞翔爪编号。";
+    remapError.value = l("请输入飞翔爪编号。", "Please enter a slinger ID.");
     return;
   }
 
@@ -2041,10 +2185,13 @@ async function applySelectedRemap() {
     remapSaveWarnings.value = plan.warnings;
     if (plan.warnings.length) {
       const shouldSave = await requestConfirmation({
-        title: "确认保存模型修改",
-        message: "此修改需要在游戏中确认相关效果是否正常。",
-        details: plan.warnings,
-        confirmLabel: "仍要保存",
+        title: l("确认保存模型修改", "Confirm Model Remap"),
+        message: l(
+          "此修改需要在游戏中确认相关效果是否正常。",
+          "Please verify in-game that this model remap works as expected.",
+        ),
+        details: plan.warnings.map(localizeBackendText),
+        confirmLabel: l("仍要保存", "Save anyway"),
       });
       if (!shouldSave) {
         return;
@@ -2069,13 +2216,18 @@ async function uninstallInstalledMod(mod: InstalledModSummary) {
     deploymentError.value = "";
 
     const shouldUninstall = await requestConfirmation({
-      title: "确认卸载 MOD",
-      message:
+      title: l("确认卸载 MOD", "Confirm Uninstall MOD"),
+      message: l(
         `卸载“${mod.name}”会删除 Acumod 本地 MOD 库副本 ${plan.libraryFileCount} 个文件` +
-        (plan.deployedFileCount > 0
-          ? `，并先清理游戏目录中已记录的 ${plan.deployedFileCount} 个部署文件。`
-          : "。"),
-      confirmLabel: "卸载 MOD",
+          (plan.deployedFileCount > 0
+            ? `，并先清理游戏目录中已记录的 ${plan.deployedFileCount} 个部署文件。`
+            : "。"),
+        `Uninstalling "${mod.name}" will delete ${plan.libraryFileCount} local library file(s)` +
+          (plan.deployedFileCount > 0
+            ? ` and remove ${plan.deployedFileCount} deployed file(s) from the game directory first.`
+            : "."),
+      ),
+      confirmLabel: l("卸载 MOD", "Uninstall MOD"),
       tone: "danger",
     });
 
@@ -2106,9 +2258,12 @@ async function restoreAllInstalledMods() {
     }
 
     const shouldRestore = await requestConfirmation({
-      title: "确认一键还原",
-      message: `一键还原会禁用 ${plan.affectedModCount} 个 MOD，并删除 ${plan.deployedFileCount} 个由 Acumod 记录的部署文件。`,
-      confirmLabel: "一键还原",
+      title: l("确认一键还原", "Confirm Restore Clean Game"),
+      message: l(
+        `一键还原会禁用 ${plan.affectedModCount} 个 MOD，并删除 ${plan.deployedFileCount} 个由 Acumod 记录的部署文件。`,
+        `Restoring will disable ${plan.affectedModCount} MOD(s) and remove ${plan.deployedFileCount} deployed file(s) tracked by Acumod.`,
+      ),
+      confirmLabel: l("一键还原", "Restore clean game"),
       tone: "danger",
     });
 
@@ -2139,11 +2294,17 @@ async function applyGlobalConflictPriority(modOrder: string[]) {
     const plan = await previewApplyGlobalConflictOrder(modOrder);
     if (plan.requiresOverwriteConfirmation || plan.changedFileCount > 0) {
       const shouldApply = await requestConfirmation({
-        title: "确认应用全局冲突优先级",
+        title: l("确认应用全局冲突优先级", "Confirm Global Conflict Priority"),
         message: plan.requiresOverwriteConfirmation
-          ? `检测到游戏目录中存在未由 Acumod 记录的同名文件，继续将覆写 ${plan.changedFileCount} 个冲突文件。`
-          : `将保存新的全局优先级，并增量更新 ${plan.changedFileCount} / ${plan.conflictFileCount} 个冲突文件。`,
-        confirmLabel: "应用优先级",
+          ? l(
+              `检测到游戏目录中存在未由 Acumod 记录的同名文件，继续将覆写 ${plan.changedFileCount} 个冲突文件。`,
+              `Unmanaged files with matching paths were found in the game directory. Continuing will overwrite ${plan.changedFileCount} conflicting file(s).`,
+            )
+          : l(
+              `将保存新的全局优先级，并增量更新 ${plan.changedFileCount} / ${plan.conflictFileCount} 个冲突文件。`,
+              `Save the new global priority and incrementally update ${plan.changedFileCount} / ${plan.conflictFileCount} conflicting file(s).`,
+            ),
+        confirmLabel: l("应用优先级", "Apply priority"),
       });
       if (!shouldApply) {
         return;
@@ -2155,7 +2316,7 @@ async function applyGlobalConflictPriority(modOrder: string[]) {
       plan.requiresOverwriteConfirmation,
     );
     await loadModViewsFromSnapshot({ preserveModOrder: true });
-    conflictActionMessage.value = result.message;
+    conflictActionMessage.value = localizeBackendText(result.message);
   } catch (error) {
     conflictActionError.value = userFacingError(error);
   } finally {
@@ -2179,7 +2340,10 @@ async function handleCreatePreset(payload: { name: string; includeModelRemaps: b
   try {
     const created = await createModPreset(payload.name, payload.includeModelRemaps);
     await loadModPresets();
-    batchOperationSummary.value = `已保存预设「${created.name}」（${created.enabledModIds.length} 个已启用 MOD）。`;
+    batchOperationSummary.value = l(
+      `已保存预设「${created.name}」（${created.enabledModIds.length} 个已启用 MOD）。`,
+      `Saved preset "${created.name}" (${created.enabledModIds.length} enabled MODs).`,
+    );
   } catch (error) {
     presetError.value = userFacingError(error);
   } finally {
@@ -2190,9 +2354,12 @@ async function handleCreatePreset(payload: { name: string; includeModelRemaps: b
 async function handleOverwritePreset(preset: ModPreset) {
   if (isPresetAction.value) return;
   const confirmed = await requestConfirmation({
-    title: "覆盖更新预设",
-    message: `确定用当前已启用的 ${enabledModCount.value} 个 MOD 覆盖预设「${preset.name}」吗？`,
-    confirmLabel: "确认覆盖",
+    title: l("覆盖更新预设", "Overwrite Preset"),
+    message: l(
+      `确定用当前已启用的 ${enabledModCount.value} 个 MOD 覆盖预设「${preset.name}」吗？`,
+      `Overwrite preset "${preset.name}" with the ${enabledModCount.value} currently enabled MOD(s)?`,
+    ),
+    confirmLabel: l("确认覆盖", "Overwrite"),
   });
   if (!confirmed) return;
 
@@ -2201,7 +2368,10 @@ async function handleOverwritePreset(preset: ModPreset) {
   try {
     const updated = await updateModPresetFromCurrent(preset.id);
     await loadModPresets();
-    batchOperationSummary.value = `已更新预设「${updated.name}」（${updated.enabledModIds.length} 个已启用 MOD）。`;
+    batchOperationSummary.value = l(
+      `已更新预设「${updated.name}」（${updated.enabledModIds.length} 个已启用 MOD）。`,
+      `Updated preset "${updated.name}" (${updated.enabledModIds.length} enabled MODs).`,
+    );
   } catch (error) {
     presetError.value = userFacingError(error);
   } finally {
@@ -2216,7 +2386,10 @@ async function handleRenamePreset(payload: { presetId: string; name: string }) {
   try {
     const renamed = await renameModPreset(payload.presetId, payload.name);
     await loadModPresets();
-    batchOperationSummary.value = `已将预设重命名为「${renamed.name}」。`;
+    batchOperationSummary.value = l(
+      `已将预设重命名为「${renamed.name}」。`,
+      `Renamed preset to "${renamed.name}".`,
+    );
   } catch (error) {
     presetError.value = userFacingError(error);
   } finally {
@@ -2244,9 +2417,12 @@ async function handleTogglePresetIncludeRemaps(payload: {
 async function handleDeletePreset(preset: ModPreset) {
   if (isPresetAction.value) return;
   const confirmed = await requestConfirmation({
-    title: "删除 MOD 预设",
-    message: `确定删除预设「${preset.name}」吗？仅删除预设记录，不会卸载或修改任何 MOD。`,
-    confirmLabel: "删除预设",
+    title: l("删除 MOD 预设", "Delete MOD Preset"),
+    message: l(
+      `确定删除预设「${preset.name}」吗？仅删除预设记录，不会卸载或修改任何 MOD。`,
+      `Delete preset "${preset.name}"? This only removes the preset record and will not uninstall or modify any MODs.`,
+    ),
+    confirmLabel: l("删除预设", "Delete preset"),
     tone: "danger",
   });
   if (!confirmed) return;
@@ -2256,7 +2432,10 @@ async function handleDeletePreset(preset: ModPreset) {
   try {
     await deleteModPreset(preset.id);
     await loadModPresets();
-    batchOperationSummary.value = `已删除预设「${preset.name}」。`;
+    batchOperationSummary.value = l(
+      `已删除预设「${preset.name}」。`,
+      `Deleted preset "${preset.name}".`,
+    );
   } catch (error) {
     presetError.value = userFacingError(error);
   } finally {
@@ -2307,7 +2486,7 @@ async function confirmApplyPreset() {
     );
     pendingPresetPlan.value = null;
     await Promise.all([refreshModViews(), loadModPresets()]);
-    batchOperationSummary.value = result.message;
+    batchOperationSummary.value = localizeBackendText(result.message);
   } catch (error) {
     deploymentError.value = userFacingError(error);
   } finally {
@@ -2399,9 +2578,15 @@ async function captureSingleStudioCover(mod: InstalledModSummary) {
       ...studioCovers.value,
       [entry.modId]: entry,
     };
-    batchOperationSummary.value = `已为「${mod.name}」拍摄实机封面（${entry.width}×${entry.height}），角色外观已还原。`;
+    batchOperationSummary.value = l(
+      `已为「${mod.name}」拍摄实机封面（${entry.width}×${entry.height}），角色外观已还原。`,
+      `Captured in-game cover for "${mod.name}" (${entry.width}×${entry.height}); appearance restored.`,
+    );
   } catch (error) {
-    modLibraryError.value = `实机拍封面失败：${userFacingError(error)}`;
+    modLibraryError.value = l(
+      `实机拍封面失败：${userFacingError(error)}`,
+      `Failed to capture cover: ${userFacingError(error)}`,
+    );
   } finally {
     capturingStudioModId.value = "";
   }
@@ -2423,17 +2608,28 @@ async function captureBatchStudioCovers(mods: InstalledModSummary[], skipExistin
       settleDelayMs: studioSettleDelayMs.value,
     });
     const secs = (summary.elapsedMs / 1000).toFixed(1);
-    const statusText = summary.cancelled ? "批量实机拍摄已中止并回滚" : "批量实机拍摄完成";
-    batchOperationSummary.value = `${statusText}：成功 ${summary.succeeded} 套，跳过 ${summary.skipped} 套，失败 ${summary.failed} 套（耗时 ${secs}s，已清理临时槽位并还原角色外观）。`;
+    const statusText = summary.cancelled
+      ? l("批量实机拍摄已中止并回滚", "Batch cover capture aborted and rolled back")
+      : l("批量实机拍摄完成", "Batch cover capture completed");
+    batchOperationSummary.value = l(
+      `${statusText}：成功 ${summary.succeeded} 套，跳过 ${summary.skipped} 套，失败 ${summary.failed} 套（耗时 ${secs}s，已清理临时槽位并还原角色外观）。`,
+      `${statusText}: ${summary.succeeded} succeeded, ${summary.skipped} skipped, ${summary.failed} failed (${secs}s; temporary slots cleaned and appearance restored).`,
+    );
     if (summary.failedItems.length) {
       const sample = summary.failedItems
         .slice(0, 2)
-        .map((item) => `${item.modName}（${item.reason}）`)
-        .join("；");
-      modLibraryError.value = `部分 MOD 拍摄失败：${sample}${summary.failedItems.length > 2 ? ` 等共 ${summary.failedItems.length} 项` : ""}`;
+        .map((item) => `${item.modName} (${localizeBackendText(item.reason)})`)
+        .join(l("；", "; "));
+      modLibraryError.value = l(
+        `部分 MOD 拍摄失败：${sample}${summary.failedItems.length > 2 ? ` 等共 ${summary.failedItems.length} 项` : ""}`,
+        `Some MOD captures failed: ${sample}${summary.failedItems.length > 2 ? ` (${summary.failedItems.length} total)` : ""}`,
+      );
     }
   } catch (error) {
-    modLibraryError.value = `批量实机拍摄失败：${userFacingError(error)}`;
+    modLibraryError.value = l(
+      `批量实机拍摄失败：${userFacingError(error)}`,
+      `Batch cover capture failed: ${userFacingError(error)}`,
+    );
     studioBatchProgress.value = null;
   }
 }
@@ -2451,7 +2647,10 @@ async function startBatchCaptureAllUncapturedArmor() {
       }),
   );
   if (!uncaptured.length) {
-    batchOperationSummary.value = "所有防具 MOD 均已拍摄实机封面。";
+    batchOperationSummary.value = l(
+      "所有防具 MOD 均已拍摄实机封面。",
+      "All armor MODs already have captured in-game covers.",
+    );
     return;
   }
   await captureBatchStudioCovers(uncaptured, true);
@@ -2497,6 +2696,7 @@ async function deleteSingleStudioCover(modId: string) {
 onMounted(() => {
   void loadAppInfo();
   void loadGameStatus();
+  void loadUiLanguageSettings();
   void loadGameTextSettings();
   void loadModLibraryStatus();
   void loadModPresets();
@@ -2640,10 +2840,10 @@ onBeforeUnmount(() => {
             type="button"
             class="secondary-button topbar-compact-button"
             :disabled="installedMods.length < 2 || isUpdatingBranchGroups"
-            title="自动识别并创建分支组"
+            :title="l('自动识别并创建分支组', 'Auto-detect and create variant groups')"
             @click="findBranchGroupSuggestions"
           >
-            自动分组
+            {{ l("自动分组", "Auto-group") }}
           </button>
         </template>
       </AppTopbar>
@@ -2667,7 +2867,7 @@ onBeforeUnmount(() => {
           <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2>游戏目录</h2>
+          <h2>{{ l("游戏目录", "Game Directory") }}</h2>
           <p>{{ gameStatusMessage }}</p>
         </div>
         <div class="section-actions">
@@ -2675,19 +2875,19 @@ onBeforeUnmount(() => {
             type="button"
             class="danger-button"
             :disabled="isRestoringAll || !installedMods.length"
-            title="停用所有已启用 MOD 并清理已部署到游戏目录的文件，恢复纯净游戏状态"
+            :title="l('停用所有已启用 MOD 并清理已部署到游戏目录的文件，恢复纯净游戏状态', 'Disable all enabled MODs and clean deployed files from the game directory')"
             @click="restoreAllInstalledMods"
           >
-            {{ isRestoringAll ? "还原中" : "还原纯净游戏" }}
+            {{ isRestoringAll ? l("还原中", "Restoring...") : l("还原纯净游戏", "Restore Clean Game") }}
           </button>
           <button type="button" :disabled="isLoadingGame" @click="autoDetectGameDirectory">
-            {{ isLoadingGame ? "处理中" : "自动检测" }}
+            {{ isLoadingGame ? l("处理中", "Detecting...") : l("自动检测", "Auto-detect") }}
           </button>
         </div>
       </div>
 
       <form class="path-form" @submit.prevent="saveManualPath">
-        <label for="game-path">MHW 根目录</label>
+        <label for="game-path">{{ l("MHW 根目录", "MHW Root Directory") }}</label>
         <div class="path-row">
           <input
             id="game-path"
@@ -2696,8 +2896,8 @@ onBeforeUnmount(() => {
             autocomplete="off"
             placeholder="C:\Program Files (x86)\Steam\steamapps\common\Monster Hunter World"
           />
-          <button type="submit" :disabled="isLoadingGame || !manualPath">保存</button>
-          <button type="button" :disabled="isLoadingGame" @click="chooseGameDirectory">选择目录</button>
+          <button type="submit" :disabled="isLoadingGame || !manualPath">{{ l("保存", "Save") }}</button>
+          <button type="button" :disabled="isLoadingGame" @click="chooseGameDirectory">{{ l("选择目录", "Browse") }}</button>
         </div>
       </form>
 
@@ -2705,23 +2905,45 @@ onBeforeUnmount(() => {
           </section>
 
           <section class="panel secondary">
-            <div class="panel-heading">
+            <div class="panel-heading language-panel-heading">
               <div>
-                <h2>游戏文本语言</h2>
-                <p>切换武器、防具等游戏内容名称，不改变 Acumod 界面语言。</p>
+                <h2>{{ l("语言设置", "Language Settings") }}</h2>
+                <p>
+                  {{
+                    l(
+                      "分别切换 Acumod 界面语言（含 AcuAI 回复语言）与武器、防具等 MHW 游戏文本语言。",
+                      "Configure the Acumod interface language (including AcuAI replies) and in-game MHW item text independently.",
+                    )
+                  }}
+                </p>
               </div>
-              <label class="game-text-language-control">
-                <span>名称语言</span>
-                <select
-                  :value="gameTextLanguage"
-                  :disabled="isSavingGameTextLanguage"
-                  @change="updateGameTextLanguage"
-                >
-                  <option value="simplifiedChinese">简体中文</option>
-                  <option value="traditionalChinese">繁體中文</option>
-                </select>
-              </label>
+              <div class="language-settings-controls">
+                <label class="game-text-language-control">
+                  <span>{{ l("界面语言", "Interface Language") }}</span>
+                  <select
+                    :value="uiLanguage"
+                    :disabled="isSavingUiLanguage"
+                    @change="updateUiLanguage"
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+                <label class="game-text-language-control">
+                  <span>{{ l("游戏文本语言", "Game Text Language") }}</span>
+                  <select
+                    :value="gameTextLanguage"
+                    :disabled="isSavingGameTextLanguage"
+                    @change="updateGameTextLanguage"
+                  >
+                    <option value="simplifiedChinese">简体中文</option>
+                    <option value="traditionalChinese">繁體中文</option>
+                    <option value="english">English</option>
+                  </select>
+                </label>
+              </div>
             </div>
+            <p v-if="uiLanguageError" class="error settings-inline-error">{{ uiLanguageError }}</p>
             <p v-if="gameTextError" class="error settings-inline-error">{{ gameTextError }}</p>
           </section>
 
@@ -2730,25 +2952,32 @@ onBeforeUnmount(() => {
           <section class="panel secondary legacy-box-import">
             <div class="panel-heading compact">
               <div>
-                <h2>从狩技 MOD 盒子导入</h2>
-                <p>扫描和状态检测只读取游戏文件；导入保存本地副本后会自动判断实际启用状态，不会改写游戏目录。</p>
+                <h2>{{ l("从狩技 MOD 盒子导入", "Import from Shouji MOD Box") }}</h2>
+                <p>
+                  {{
+                    l(
+                      "扫描和状态检测只读取游戏文件；导入保存本地副本后会自动判断实际启用状态，不会改写游戏目录。",
+                      "Scanning and status checks are read-only. Imported copies are saved locally and matched against game files without modifying the game directory.",
+                    )
+                  }}
+                </p>
               </div>
             </div>
 
             <form class="path-form compact-path-form" @submit.prevent="scanLegacyBox">
-              <label for="legacy-box-path">狩技 MOD 盒子目录</label>
+              <label for="legacy-box-path">{{ l("狩技 MOD 盒子目录", "Shouji MOD Box Directory") }}</label>
               <div class="path-row">
                 <input
                   id="legacy-box-path"
                   v-model.trim="legacyBoxPath"
                   type="text"
                   autocomplete="off"
-                  placeholder="E:\Games\MHWI\狩技MOD盒子"
+                  :placeholder="l('E:\\Games\\MHWI\\狩技MOD盒子', 'E:\\Games\\MHWI\\ShoujiModBox')"
                 />
                 <button type="submit" :disabled="isScanningLegacyBox || !legacyBoxPath">
-                  {{ isScanningLegacyBox ? "扫描中" : "扫描盒子" }}
+                  {{ isScanningLegacyBox ? l("扫描中", "Scanning...") : l("扫描盒子", "Scan") }}
                 </button>
-                <button type="button" :disabled="isScanningLegacyBox" @click="chooseLegacyBoxDirectory">选择目录</button>
+                <button type="button" :disabled="isScanningLegacyBox" @click="chooseLegacyBoxDirectory">{{ l("选择目录", "Browse") }}</button>
               </div>
             </form>
 
@@ -2756,37 +2985,49 @@ onBeforeUnmount(() => {
 
             <dl v-if="legacyBoxScan" class="facts compact-facts">
               <div>
-                <dt>盒子游戏目录</dt>
-                <dd>{{ legacyBoxScan.boxGamePath ?? "未记录" }}</dd>
+                <dt>{{ l("盒子游戏目录", "Box Game Dir") }}</dt>
+                <dd>{{ legacyBoxScan.boxGamePath ?? l("未记录", "Not recorded") }}</dd>
               </div>
               <div>
-                <dt>目录核验</dt>
-                <dd>{{ legacyBoxScan.isBoxGamePathValid ? "可用" : "不可用，未核验游戏文件" }}</dd>
-              </div>
-              <div>
-                <dt>与 Acumod 设置</dt>
+                <dt>{{ l("目录核验", "Verification") }}</dt>
                 <dd>
-                  {{ legacyBoxScan.gamePathsMatch === true ? "游戏目录一致" : legacyBoxScan.gamePathsMatch === false ? "游戏目录不同" : "未设置 Acumod 游戏目录" }}
+                  {{
+                    legacyBoxScan.isBoxGamePathValid
+                      ? l("可用", "Valid")
+                      : l("不可用，未核验游戏文件", "Unavailable (game files not checked)")
+                  }}
                 </dd>
               </div>
               <div>
-                <dt>盒子 MOD</dt>
-                <dd>{{ legacyBoxScan.mods.length }} 个</dd>
+                <dt>{{ l("与 Acumod 设置", "Path Match") }}</dt>
+                <dd>
+                  {{
+                    legacyBoxScan.gamePathsMatch === true
+                      ? l("游戏目录一致", "Matches Acumod game directory")
+                      : legacyBoxScan.gamePathsMatch === false
+                        ? l("游戏目录不同", "Different from Acumod game directory")
+                        : l("未设置 Acumod 游戏目录", "Acumod game directory not set")
+                  }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ l("盒子 MOD", "Box MODs") }}</dt>
+                <dd>{{ l(`${legacyBoxScan.mods.length} 个`, `${legacyBoxScan.mods.length}`) }}</dd>
               </div>
             </dl>
 
             <div v-if="legacyBoxScan" class="preview-block">
               <div class="section-title-row">
-                <h3>选择要导入的 MOD</h3>
+                <h3>{{ l("选择要导入的 MOD", "Select MODs to Import") }}</h3>
                 <div class="section-actions">
-                  <span class="selection-count">已选择 {{ selectedLegacyBoxModCount }} 个</span>
+                  <span class="selection-count">{{ l(`已选择 ${selectedLegacyBoxModCount} 个`, `${selectedLegacyBoxModCount} selected`) }}</span>
                   <button
                     type="button"
                     class="secondary-button"
                     :disabled="isImportingLegacyBox || selectedLegacyBoxModCount === legacyBoxScan.mods.length"
                     @click="selectAllLegacyBoxMods"
                   >
-                    全选
+                    {{ l("全选", "Select all") }}
                   </button>
                   <button
                     type="button"
@@ -2794,7 +3035,7 @@ onBeforeUnmount(() => {
                     :disabled="isImportingLegacyBox || !selectedLegacyBoxModCount"
                     @click="clearLegacyBoxModSelection"
                   >
-                    清空
+                    {{ l("清空", "Clear") }}
                   </button>
                   <button
                     type="button"
@@ -2802,7 +3043,7 @@ onBeforeUnmount(() => {
                     :disabled="isImportingLegacyBox || !selectedLegacyBoxModCount"
                     @click="importSelectedLegacyBoxMods"
                   >
-                    {{ isImportingLegacyBox ? "导入中" : "导入到 MOD 库" }}
+                    {{ isImportingLegacyBox ? l("导入中", "Importing...") : l("导入到 MOD 库", "Import to Library") }}
                   </button>
                   <button
                     type="button"
@@ -2810,7 +3051,7 @@ onBeforeUnmount(() => {
                     :disabled="isImportingLegacyBox || isRefreshingGameModStates"
                     @click="refreshLegacyBoxGameModStates"
                   >
-                    {{ isRefreshingGameModStates ? "检测中" : "检测游戏实际状态" }}
+                    {{ isRefreshingGameModStates ? l("检测中", "Checking...") : l("检测游戏实际状态", "Detect Active State") }}
                   </button>
                 </div>
               </div>
@@ -2819,11 +3060,11 @@ onBeforeUnmount(() => {
                 <table class="legacy-box-table">
                   <thead>
                     <tr>
-                      <th scope="col">导入</th>
-                      <th scope="col">名称</th>
-                      <th scope="col">盒子记录</th>
-                      <th scope="col">初步文件比对</th>
-                      <th scope="col">文件</th>
+                      <th scope="col">{{ l("导入", "Import") }}</th>
+                      <th scope="col">{{ l("名称", "Name") }}</th>
+                      <th scope="col">{{ l("盒子记录", "Box Record") }}</th>
+                      <th scope="col">{{ l("初步文件比对", "File Match") }}</th>
+                      <th scope="col">{{ l("文件", "Files") }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2839,7 +3080,7 @@ onBeforeUnmount(() => {
                           class="legacy-box-checkbox"
                           type="checkbox"
                           :value="mod.moduleId"
-                          :aria-label="'选择 ' + mod.name"
+                          :aria-label="l(`选择 ${mod.name}`, `Select ${mod.name}`)"
                         />
                       </td>
                       <td>
@@ -2852,10 +3093,10 @@ onBeforeUnmount(() => {
                           {{ legacyBoxDeploymentLabel(mod) }}
                         </span>
                         <small>
-                          一致 {{ mod.deployment.matchingFileCount }} / {{ mod.deployment.totalFileCount }}
+                          {{ l(`一致 ${mod.deployment.matchingFileCount} / ${mod.deployment.totalFileCount}`, `Matched ${mod.deployment.matchingFileCount} / ${mod.deployment.totalFileCount}`) }}
                         </small>
                       </td>
-                      <td>{{ mod.fileCount }} 个 · {{ formatFileSize(mod.totalSizeBytes) }}</td>
+                      <td>{{ l(`${mod.fileCount} 个`, `${mod.fileCount}`) }} · {{ formatFileSize(mod.totalSizeBytes) }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -2864,8 +3105,8 @@ onBeforeUnmount(() => {
 
             <div v-if="selectedLegacyBoxMod" class="preview-block">
               <div class="section-title-row">
-                <h3>安装文件：{{ selectedLegacyBoxMod.name }}</h3>
-                <span class="selection-count">共 {{ selectedLegacyBoxMod.fileCount }} 个</span>
+                <h3>{{ l(`安装文件：${selectedLegacyBoxMod.name}`, `Files: ${selectedLegacyBoxMod.name}`) }}</h3>
+                <span class="selection-count">{{ l(`共 ${selectedLegacyBoxMod.fileCount} 个`, `${selectedLegacyBoxMod.fileCount} total`) }}</span>
               </div>
               <ul class="file-preview legacy-box-file-preview">
                 <li v-for="file in previewedLegacyBoxFiles" :key="file.sourceRelativePath">
@@ -2874,62 +3115,62 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
               <p v-if="selectedLegacyBoxMod.fileCount > previewedLegacyBoxFiles.length" class="hint">
-                当前显示前 {{ previewedLegacyBoxFiles.length }} 个安装文件。
+                {{ l(`当前显示前 ${previewedLegacyBoxFiles.length} 个安装文件。`, `Showing first ${previewedLegacyBoxFiles.length} files.`) }}
               </p>
             </div>
 
             <div v-if="legacyBoxImportResult" class="preview-block">
-              <h3>盒子导入结果</h3>
-              <p class="hint">{{ legacyBoxImportResult.message }}</p>
+              <h3>{{ l("盒子导入结果", "Box Import Result") }}</h3>
+              <p class="hint">{{ localizeBackendText(legacyBoxImportResult.message) }}</p>
               <ul class="compact-list">
                 <li v-for="item in legacyBoxImportResult.items" :key="item.moduleId">
                   <strong>{{ item.name }}</strong>
-                  <span>{{ item.message }}</span>
+                  <span>{{ localizeBackendText(item.message) }}</span>
                 </li>
               </ul>
             </div>
 
             <div v-if="legacyBoxStateSyncResult" class="preview-block">
-              <h3>游戏实际状态</h3>
-              <p class="hint">{{ legacyBoxStateSyncResult.message }}</p>
+              <h3>{{ l("游戏实际状态", "Detected Game State") }}</h3>
+              <p class="hint">{{ localizeBackendText(legacyBoxStateSyncResult.message) }}</p>
               <dl class="facts compact-facts">
                 <div>
-                  <dt>已启用</dt>
-                  <dd>{{ legacyBoxStateSyncResult.enabledModCount }} 个</dd>
+                  <dt>{{ l("已启用", "Enabled") }}</dt>
+                  <dd>{{ l(`${legacyBoxStateSyncResult.enabledModCount} 个`, `${legacyBoxStateSyncResult.enabledModCount}`) }}</dd>
                 </div>
                 <div>
-                  <dt>部分被覆盖</dt>
-                  <dd>{{ legacyBoxStateSyncResult.partiallyOverriddenModCount }} 个</dd>
+                  <dt>{{ l("部分被覆盖", "Partial Override") }}</dt>
+                  <dd>{{ l(`${legacyBoxStateSyncResult.partiallyOverriddenModCount} 个`, `${legacyBoxStateSyncResult.partiallyOverriddenModCount}`) }}</dd>
                 </div>
                 <div>
-                  <dt>未启用</dt>
-                  <dd>{{ legacyBoxStateSyncResult.disabledModCount }} 个</dd>
+                  <dt>{{ l("未启用", "Disabled") }}</dt>
+                  <dd>{{ l(`${legacyBoxStateSyncResult.disabledModCount} 个`, `${legacyBoxStateSyncResult.disabledModCount}`) }}</dd>
                 </div>
                 <div>
-                  <dt>混合覆盖</dt>
-                  <dd>{{ legacyBoxStateSyncResult.mixedConflictGroupCount }} 组</dd>
+                  <dt>{{ l("混合覆盖", "Mixed Conflicts") }}</dt>
+                  <dd>{{ l(`${legacyBoxStateSyncResult.mixedConflictGroupCount} 组`, `${legacyBoxStateSyncResult.mixedConflictGroupCount}`) }}</dd>
                 </div>
               </dl>
               <ul v-if="legacyBoxStateSyncResult.mods.length" class="compact-list">
                 <li v-for="mod in legacyBoxStateSyncResult.mods" :key="mod.modId">
                   <strong>
-                    {{ installedModName(mod.modId) }} · {{ mod.enabled ? "已启用" : "未启用" }}
+                    {{ installedModName(mod.modId) }} · {{ mod.enabled ? l("已启用", "Enabled") : l("未启用", "Disabled") }}
                   </strong>
-                  <span>{{ mod.message }}</span>
+                  <span>{{ localizeBackendText(mod.message) }}</span>
                 </li>
               </ul>
               <ul v-if="legacyBoxStateSyncResult.warnings.length" class="compact-list">
                 <li v-for="warning in legacyBoxStateSyncResult.warnings" :key="warning">
-                  <span>{{ warning }}</span>
+                  <span>{{ localizeBackendText(warning) }}</span>
                 </li>
               </ul>
             </div>
 
             <div v-if="legacyBoxScan?.warnings.length" class="preview-block">
-              <h3>盒子扫描提示</h3>
+              <h3>{{ l("盒子扫描提示", "Scan Notes") }}</h3>
               <ul class="compact-list">
                 <li v-for="warning in legacyBoxScan.warnings" :key="warning">
-                  <span>{{ warning }}</span>
+                  <span>{{ localizeBackendText(warning) }}</span>
                 </li>
               </ul>
             </div>
@@ -2938,20 +3179,20 @@ onBeforeUnmount(() => {
           <section class="panel secondary">
             <div class="panel-heading compact">
               <div>
-                <h2>应用信息</h2>
-                <p v-if="isLoadingApp">Loading...</p>
+                <h2>{{ l("应用信息", "About") }}</h2>
+                <p v-if="isLoadingApp">{{ l("正在读取...", "Loading...") }}</p>
                 <p v-else-if="appError" class="error">{{ appError }}</p>
-                <p v-else>{{ appInfo ? "应用运行正常。" : "尚未读取应用信息。" }}</p>
+                <p v-else>{{ appInfo ? l("应用运行正常。", "Application is running normally.") : l("尚未读取应用信息。", "App info not loaded yet.") }}</p>
               </div>
             </div>
 
             <dl v-if="appInfo" class="facts compact-facts">
               <div>
-                <dt>名称</dt>
+                <dt>{{ l("名称", "Name") }}</dt>
                 <dd>{{ appInfo.name }}</dd>
               </div>
               <div>
-                <dt>版本</dt>
+                <dt>{{ l("版本", "Version") }}</dt>
                 <dd>{{ appInfo.version }}</dd>
               </div>
             </dl>
@@ -3044,10 +3285,10 @@ onBeforeUnmount(() => {
       />
 
       <div v-if="installedModList?.warnings.length" class="preview-block">
-        <h3>MOD 库警告</h3>
+        <h3>{{ l("MOD 库警告", "MOD Library Warnings") }}</h3>
         <ul class="compact-list">
           <li v-for="warning in installedModList.warnings" :key="warning">
-            <span>{{ warning }}</span>
+            <span>{{ localizeBackendText(warning) }}</span>
           </li>
         </ul>
       </div>
@@ -3128,15 +3369,15 @@ onBeforeUnmount(() => {
     <section class="confirm-dialog remap-dialog" role="dialog" aria-modal="true" aria-labelledby="remap-dialog-title">
       <div class="remap-dialog-heading">
         <div>
-          <h2 id="remap-dialog-title">修改替换模型</h2>
+          <h2 id="remap-dialog-title">{{ l("修改替换模型", "Remap Model Target") }}</h2>
           <p>{{ remapDetails.name }}</p>
         </div>
         <button
           type="button"
           class="dialog-close-button"
           :disabled="isApplyingRemap"
-          aria-label="关闭"
-          data-tooltip="关闭"
+          :aria-label="l('关闭', 'Close')"
+          :data-tooltip="l('关闭', 'Close')"
           @click="closeRemapManager()"
         >
           <span aria-hidden="true">&times;</span>
@@ -3144,15 +3385,20 @@ onBeforeUnmount(() => {
       </div>
 
       <ul v-if="visibleRemapWarnings.length" class="compact-list remap-warnings">
-        <li v-for="warning in visibleRemapWarnings" :key="warning"><span>{{ warning }}</span></li>
+        <li v-for="warning in visibleRemapWarnings" :key="warning"><span>{{ localizeBackendText(warning) }}</span></li>
       </ul>
 
       <p v-if="remapDetails.enabled" class="hint remap-disabled-hint">
-        此 MOD 当前处于启用状态，保存后将自动清理旧槽位、更新改绑并重新启用到新槽位。
+        {{
+          l(
+            "此 MOD 当前处于启用状态，保存后将自动清理旧槽位、更新改绑并重新启用到新槽位。",
+            "This MOD is currently enabled. Saving will automatically clean the old slot, apply the remap, and re-enable it on the new slot.",
+          )
+        }}
       </p>
 
       <template v-if="selectedRemapGroup">
-        <div v-if="remapDetails.groups.length > 1" class="remap-group-tabs" role="tablist" aria-label="选择替换分组">
+        <div v-if="remapDetails.groups.length > 1" class="remap-group-tabs" role="tablist" :aria-label="l('选择替换分组', 'Select remap group')">
           <button
             v-for="group in remapDetails.groups"
             :key="group.groupKey"
@@ -3163,27 +3409,32 @@ onBeforeUnmount(() => {
             :disabled="isApplyingRemap"
             @click="selectRemapGroup(group.groupKey)"
           >
-            {{ group.subKind }} · {{ remapGroupSourceLabel(group) }}
+            {{ localizeDomainTerm(group.subKind) }} · {{ remapGroupSourceLabel(group) }}
           </button>
         </div>
 
         <div class="remap-fields simplified-remap-fields">
           <label class="remap-target-search">
-            <span>搜索目标</span>
+            <span>{{ l("搜索目标", "Search Target") }}</span>
             <input
               v-model="remapTargetSearchQuery"
               type="search"
               :disabled="isApplyingRemap"
-              placeholder="名称或模型 ID"
+              :placeholder="l('名称或模型 ID', 'Name or model ID')"
             />
             <small v-if="remapTargetSearchQuery">
-              显示 {{ filteredRemapTargets.length }} / {{ selectedRemapGroup.targets.length }} 个目标
+              {{
+                l(
+                  `显示 ${filteredRemapTargets.length} / ${selectedRemapGroup.targets.length} 个目标`,
+                  `Showing ${filteredRemapTargets.length} / ${selectedRemapGroup.targets.length} targets`,
+                )
+              }}
             </small>
           </label>
 
           <div class="remap-target-field">
             <div class="remap-target-label-row">
-              <label for="remap-target-select">替换模型</label>
+              <label for="remap-target-select">{{ l("替换模型", "Target Model") }}</label>
               <div
                 v-if="selectedRemapGroup.modelKind === 'armor'"
                 class="remap-armor-controls"
@@ -3191,41 +3442,41 @@ onBeforeUnmount(() => {
                 <div
                   class="remap-rank-switch"
                   role="tablist"
-                  aria-label="选择防具位阶"
+                  :aria-label="l('选择防具位阶', 'Select armor rank')"
                 >
                   <button
                     type="button"
                     role="tab"
-                    title="上下位（初阶／进阶）"
+                    :title="l('上下位（初阶／进阶）', 'Low / High Rank')"
                     :aria-selected="remapArmorRank === 'lowHighRank'"
                     :class="{ active: remapArmorRank === 'lowHighRank' }"
                     :disabled="isApplyingRemap"
                     @click="remapArmorRank = 'lowHighRank'"
                   >
-                    上下位
+                    {{ l("上下位", "LR / HR") }}
                   </button>
                   <button
                     type="button"
                     role="tab"
-                    title="大师位（Master）"
+                    :title="l('大师位（Master）', 'Master Rank')"
                     :aria-selected="remapArmorRank === 'masterRank'"
                     :class="{ active: remapArmorRank === 'masterRank' }"
                     :disabled="isApplyingRemap"
                     @click="remapArmorRank = 'masterRank'"
                   >
-                    大师位
+                    {{ l("大师位", "Master") }}
                   </button>
                 </div>
                 <label
                   class="remap-occupied-toggle"
-                  title="是否显示已被其它已启用 MOD 替换的防具模型"
+                  :title="l('是否显示已被其它已启用 MOD 替换的防具模型', 'Show armor slots already used by other enabled MODs')"
                 >
                   <input
                     v-model="showEnabledReplacedArmorTargets"
                     type="checkbox"
                     :disabled="isApplyingRemap"
                   />
-                  <span>显示已占用模型</span>
+                  <span>{{ l("显示已占用模型", "Show occupied") }}</span>
                 </label>
               </div>
             </div>
@@ -3235,27 +3486,27 @@ onBeforeUnmount(() => {
               :disabled="isApplyingRemap"
               @change="updateRemapTarget"
             >
-              <option value="">恢复默认</option>
+              <option value="">{{ l("恢复默认", "Restore default") }}</option>
               <option v-for="target in filteredRemapTargets" :key="target.targetId" :value="target.targetId">
                 {{ remapTargetOptionLabel(selectedRemapGroup, target.targetId) }}{{
                   selectedRemapGroup.modelKind === "armor" &&
                   enabledReplacedArmorModelIds.has(target.modelId.toLowerCase())
-                    ? "（已占用）"
+                    ? l("（已占用）", " (Occupied)")
                     : ""
                 }}
               </option>
               <option v-if="selectedRemapGroup.allowsManualTarget" :value="MANUAL_SLINGER_TARGET">
-                其他飞翔爪编号
+                {{ l("其他飞翔爪编号", "Custom Slinger ID") }}
               </option>
             </select>
           </div>
 
           <label v-if="selectedRemapTargetId === MANUAL_SLINGER_TARGET">
-            <span>飞翔爪编号</span>
+            <span>{{ l("飞翔爪编号", "Slinger ID") }}</span>
             <input
               :value="manualSlingerTargetId"
               :disabled="isApplyingRemap"
-              placeholder="例如 slg106_0000"
+              :placeholder="l('例如 slg106_0000', 'e.g. slg106_0000')"
               @input="updateManualSlingerTarget"
             />
           </label>
@@ -3264,21 +3515,21 @@ onBeforeUnmount(() => {
         <p v-if="remapError" class="error">{{ remapError }}</p>
 
         <div class="section-actions">
-          <button type="button" class="secondary-button" :disabled="isApplyingRemap" @click="closeRemapManager()">取消</button>
+          <button type="button" class="secondary-button" :disabled="isApplyingRemap" @click="closeRemapManager()">{{ l("取消", "Cancel") }}</button>
           <button type="button" :disabled="isApplyingRemap" @click="applySelectedRemap">
             {{
               isApplyingRemap
                 ? remapDetails.enabled
-                  ? "正在重新部署..."
-                  : "保存中"
+                  ? l("正在重新部署...", "Redeploying...")
+                  : l("保存中", "Saving...")
                 : remapDetails.enabled
-                  ? "保存并重新启用"
-                  : "保存修改"
+                  ? l("保存并重新启用", "Save & re-enable")
+                  : l("保存修改", "Save changes")
             }}
           </button>
         </div>
       </template>
-      <p v-else class="hint">没有可改绑的模型目标。人物语音仅保留识别。</p>
+      <p v-else class="hint">{{ l("没有可改绑的模型目标。人物语音仅保留识别。", "No remappable model targets. Voice MODs are recognized for display only.") }}</p>
     </section>
   </div>
 
@@ -3314,7 +3565,7 @@ onBeforeUnmount(() => {
     >
       <div class="remap-dialog-heading">
         <h2 id="action-confirm-title">{{ confirmationRequest.title }}</h2>
-        <button type="button" class="dialog-close-button" aria-label="关闭" @click="finishConfirmation(false)">
+        <button type="button" class="dialog-close-button" :aria-label="l('关闭', 'Close')" @click="finishConfirmation(false)">
           <span aria-hidden="true">&times;</span>
         </button>
       </div>
@@ -3326,7 +3577,7 @@ onBeforeUnmount(() => {
         <details v-for="conflict in confirmationRequest.conflicts" :key="conflict.modId">
           <summary>
             <strong>{{ conflict.name }}</strong>
-            <span>{{ conflict.conflictFiles.length }} 个冲突文件</span>
+            <span>{{ l(`${conflict.conflictFiles.length} 个冲突文件`, `${conflict.conflictFiles.length} conflicting files`) }}</span>
           </summary>
           <ul>
             <li v-for="file in conflict.conflictFiles" :key="file">{{ file }}</li>
@@ -3335,7 +3586,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="section-actions">
         <button ref="confirmationCancelButton" type="button" class="secondary-button" @click="finishConfirmation(false)">
-          {{ confirmationRequest.cancelLabel ?? "暂不操作" }}
+          {{ confirmationRequest.cancelLabel ?? l("暂不操作", "Cancel") }}
         </button>
         <button
           type="button"
@@ -3350,8 +3601,8 @@ onBeforeUnmount(() => {
 
   <div v-if="isDragActive" class="drag-overlay">
     <div>
-      <strong>{{ isAnalyzingImport ? "正在分析导入内容" : "释放以导入 MOD" }}</strong>
-      <span>支持任意 MOD 文件夹及 .zip / .7z / .rar 压缩包（支持多选）</span>
+      <strong>{{ isAnalyzingImport ? l("正在分析导入内容", "Analyzing import files...") : l("释放以导入 MOD", "Drop to import MODs") }}</strong>
+      <span>{{ l("支持任意 MOD 文件夹及 .zip / .7z / .rar 压缩包（支持多选）", "Supports MOD folders and .zip / .7z / .rar archives (multiple allowed)") }}</span>
     </div>
   </div>
   <div
@@ -3367,14 +3618,14 @@ onBeforeUnmount(() => {
     >
       <div class="remap-dialog-heading">
         <div>
-          <h2 id="preset-apply-title">应用预设：{{ pendingPresetPlan.presetName }}</h2>
-          <p>{{ pendingPresetPlan.message }}</p>
+          <h2 id="preset-apply-title">{{ l(`应用预设：${pendingPresetPlan.presetName}`, `Apply Preset: ${pendingPresetPlan.presetName}`) }}</h2>
+          <p>{{ localizeBackendText(pendingPresetPlan.message) }}</p>
         </div>
         <button
           type="button"
           class="dialog-close-button"
           :disabled="isApplyingPreset"
-          aria-label="关闭"
+          :aria-label="l('关闭', 'Close')"
           @click="closePendingPresetDialog"
         >
           <span aria-hidden="true">&times;</span>
@@ -3388,34 +3639,41 @@ onBeforeUnmount(() => {
           :disabled="isApplyingPreset"
           @change="togglePendingPresetRemaps"
         />
-        <span>本次切换同步模型改绑配置（默认仅切换启用状态与冲突顺序）</span>
+        <span>
+          {{
+            l(
+              "本次切换同步模型改绑配置（默认仅切换启用状态与冲突顺序）",
+              "Also restore model remaps with this switch (default only switches enabled state & conflict order)",
+            )
+          }}
+        </span>
       </label>
 
       <div class="preset-plan-summary">
-        <span>禁用 {{ pendingPresetPlan.toDisableCount }} 个</span>
-        <span>启用 {{ pendingPresetPlan.toEnableCount }} 个</span>
+        <span>{{ l(`禁用 ${pendingPresetPlan.toDisableCount} 个`, `Disable ${pendingPresetPlan.toDisableCount}`) }}</span>
+        <span>{{ l(`启用 ${pendingPresetPlan.toEnableCount} 个`, `Enable ${pendingPresetPlan.toEnableCount}`) }}</span>
         <span v-if="pendingPresetPlan.includeModelRemaps">
-          同步改绑 {{ pendingPresetPlan.toRemapCount }} 个
+          {{ l(`同步改绑 ${pendingPresetPlan.toRemapCount} 个`, `Remap ${pendingPresetPlan.toRemapCount}`) }}
         </span>
-        <span>保持不变 {{ pendingPresetPlan.unchangedEnabledCount }} 个</span>
+        <span>{{ l(`保持不变 ${pendingPresetPlan.unchangedEnabledCount} 个`, `Unchanged ${pendingPresetPlan.unchangedEnabledCount}`) }}</span>
       </div>
 
       <details v-if="pendingPresetPlan.toDisableNames.length" class="preset-plan-list">
-        <summary>将禁用的 MOD（{{ pendingPresetPlan.toDisableNames.length }}）</summary>
+        <summary>{{ l(`将禁用的 MOD（${pendingPresetPlan.toDisableNames.length}）`, `MODs to disable (${pendingPresetPlan.toDisableNames.length})`) }}</summary>
         <ul>
           <li v-for="name in pendingPresetPlan.toDisableNames" :key="name">{{ name }}</li>
         </ul>
       </details>
 
       <details v-if="pendingPresetPlan.toEnableNames.length" class="preset-plan-list">
-        <summary>将启用的 MOD（{{ pendingPresetPlan.toEnableNames.length }}）</summary>
+        <summary>{{ l(`将启用的 MOD（${pendingPresetPlan.toEnableNames.length}）`, `MODs to enable (${pendingPresetPlan.toEnableNames.length})`) }}</summary>
         <ul>
           <li v-for="name in pendingPresetPlan.toEnableNames" :key="name">{{ name }}</li>
         </ul>
       </details>
 
       <details v-if="pendingPresetPlan.toRemapNames.length" class="preset-plan-list">
-        <summary>将同步改绑的 MOD（{{ pendingPresetPlan.toRemapNames.length }}）</summary>
+        <summary>{{ l(`将同步改绑的 MOD（${pendingPresetPlan.toRemapNames.length}）`, `MODs to remap (${pendingPresetPlan.toRemapNames.length})`) }}</summary>
         <ul>
           <li v-for="name in pendingPresetPlan.toRemapNames" :key="name">{{ name }}</li>
         </ul>
@@ -3423,7 +3681,7 @@ onBeforeUnmount(() => {
 
       <ul v-if="pendingPresetPlan.warnings.length" class="compact-list remap-warnings">
         <li v-for="warning in pendingPresetPlan.warnings" :key="warning">
-          <span>{{ warning }}</span>
+          <span>{{ localizeBackendText(warning) }}</span>
         </li>
       </ul>
 
@@ -3434,14 +3692,14 @@ onBeforeUnmount(() => {
           :disabled="isApplyingPreset"
           @click="closePendingPresetDialog"
         >
-          取消
+          {{ l("取消", "Cancel") }}
         </button>
         <button
           type="button"
           :disabled="isApplyingPreset"
           @click="confirmApplyPreset"
         >
-          {{ isApplyingPreset ? "切换中..." : "确认切换" }}
+          {{ isApplyingPreset ? l("切换中...", "Applying...") : l("确认切换", "Apply preset") }}
         </button>
       </div>
     </section>
@@ -3664,9 +3922,20 @@ h2 {
   align-items: center;
 }
 
+.language-panel-heading {
+  flex-wrap: wrap;
+}
+
+.language-settings-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
 .game-text-language-control {
   display: grid;
-  min-width: 180px;
+  min-width: 170px;
   gap: 6px;
   color: #52645f;
   font-size: 0.8rem;

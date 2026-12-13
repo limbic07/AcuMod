@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { WorkspaceView } from "./AppSidebar.vue";
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 defineProps<{
@@ -11,28 +13,40 @@ defineEmits<{
   refresh: [];
 }>();
 
-const pageCopy: Record<WorkspaceView, { title: string; description: string }> = {
+const pageCopy = computed<Record<WorkspaceView, { title: string; description: string }>>(() => ({
   library: {
-    title: "MOD 库",
+    title: l("MOD 库", "MOD Library"),
     description: "",
   },
   conflicts: {
-    title: "冲突管理",
-    description: "按全局优先级排序冲突 MOD，并查看每个冲突位置与文件生效归属。",
+    title: l("冲突管理", "Conflict Manager"),
+    description: l(
+      "按全局优先级排序冲突 MOD，并查看每个冲突位置与文件生效归属。",
+      "Sort conflicting MODs by global priority and inspect every conflict location and winning file.",
+    ),
   },
   appearance: {
-    title: "外观预览",
-    description: "集中浏览实机棚拍外观封面，并管理一键补拍与原生预览插件。",
+    title: l("外观预览", "Appearance Gallery"),
+    description: l(
+      "集中浏览实机棚拍外观封面，并管理一键补拍与原生预览插件。",
+      "Browse in-game studio armor covers and manage one-click batch capture and the preview plugin.",
+    ),
   },
   agent: {
     title: "AcuAI",
-    description: "用自然语言查询、启停、调整冲突或搜索 MHW MOD 页面。",
+    description: l(
+      "用自然语言查询、启停、调整冲突或搜索 MHW MOD 页面。",
+      "Query, toggle, resolve conflicts, or search MHW MOD pages with natural language.",
+    ),
   },
   settings: {
-    title: "设置",
-    description: "管理游戏目录、旧盒子迁移、AI 配置与桌面应用状态。",
+    title: l("设置", "Settings"),
+    description: l(
+      "管理语言、游戏目录、旧盒子迁移、AI 配置与桌面应用状态。",
+      "Manage language, game directory, legacy box migration, AI settings, and app status.",
+    ),
   },
-};
+}));
 </script>
 
 <template>
@@ -55,8 +69,8 @@ const pageCopy: Record<WorkspaceView, { title: string; description: string }> = 
         type="button"
         class="icon-action"
         :disabled="isRefreshing"
-        :aria-label="isRefreshing ? '刷新中' : '刷新 MOD 库'"
-        :title="isRefreshing ? '刷新中' : '刷新 MOD 库'"
+        :aria-label="isRefreshing ? l('刷新中', 'Refreshing') : l('刷新 MOD 库', 'Refresh MOD Library')"
+        :title="isRefreshing ? l('刷新中', 'Refreshing') : l('刷新 MOD 库', 'Refresh MOD Library')"
         @click="$emit('refresh')"
       >
         <UiIcon name="refresh" />

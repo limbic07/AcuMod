@@ -2,6 +2,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import MarkdownIt from "markdown-it";
 import { nextTick, ref, watch } from "vue";
+import { l, localizeBackendText, uiLanguage } from "../i18n";
 import {
   cancelAgentActionPlan,
   clearAgentSession,
@@ -72,19 +73,22 @@ markdown.renderer.rules.image = (tokens, index) =>
   markdown.utils.escapeHtml(tokens[index]?.content ?? "");
 
 function visibleError(value: unknown) {
-  return value instanceof Error ? value.message : String(value);
+  return localizeBackendText(value instanceof Error ? value.message : String(value));
 }
 
 function renderedMarkdown(message: ChatMessage) {
-  return message.renderedHtml || markdown.render(message.text || "正在整理回答...");
+  return message.renderedHtml || markdown.render(message.text || l("正在整理回答...", "Preparing answer..."));
 }
 
 function renderAssistantMarkdown(message: ChatMessage) {
   try {
-    message.renderedHtml = markdown.render(message.text || "正在整理回答...");
+    message.renderedHtml = markdown.render(message.text || l("正在整理回答...", "Preparing answer..."));
   } catch {
     message.renderedHtml = "";
-    error.value = "AcuAI 回答的 Markdown 渲染失败，已保留原始文本。";
+    error.value = l(
+      "AcuAI 回答的 Markdown 渲染失败，已保留原始文本。",
+      "Failed to render AcuAI Markdown response; showing raw text instead.",
+    );
   }
 }
 
@@ -114,11 +118,11 @@ async function openMarkdownLink(event: MouseEvent) {
   try {
     const url = new URL(href);
     if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new Error("不支持的链接协议");
+      throw new Error(l("不支持的链接协议", "Unsupported link protocol"));
     }
     await openUrl(url.toString());
   } catch {
-    error.value = "无法打开回答中的链接。";
+    error.value = l("无法打开回答中的链接。", "Unable to open the link in the response.");
   }
 }
 
@@ -158,7 +162,7 @@ function applyAgentEvent(event: AgentEvent, assistant: ChatMessage) {
     void scrollToLatest();
   }
   if (event.kind === "started" || event.kind === "toolStarted" || event.kind === "toolFinished") {
-    statusMessage.value = event.message ?? "";
+    statusMessage.value = localizeBackendText(event.message ?? "");
   }
   if (event.kind === "completed") {
     statusMessage.value = "";
@@ -186,7 +190,7 @@ function applyAgentEvent(event: AgentEvent, assistant: ChatMessage) {
     void scrollToLatest();
   }
   if (event.kind === "failed") {
-    error.value = event.message ?? "AcuAI 回答失败。";
+    error.value = localizeBackendText(event.message ?? l("AcuAI 回答失败。", "AcuAI failed to respond."));
     statusMessage.value = "";
   }
 }
@@ -199,7 +203,10 @@ async function sendMessage() {
 
   await loadSettings();
   if (!settings.value?.apiKeyConfigured) {
-    error.value = "请先在设置中配置 DeepSeek 访问密钥。";
+    error.value = l(
+      "请先在设置中配置 DeepSeek 访问密钥。",
+      "Please configure your DeepSeek API key in Settings first.",
+    );
     return;
   }
 
@@ -224,7 +231,7 @@ async function sendMessage() {
   messages.value.push(userMessage, assistantMessage);
   input.value = "";
   error.value = "";
-  statusMessage.value = "正在连接 DeepSeek V4";
+  statusMessage.value = l("正在连接 DeepSeek V4", "Connecting to DeepSeek V4");
   isSending.value = true;
   await scrollToLatest(true);
 
@@ -262,12 +269,15 @@ async function sendQuickPrompt(prompt: string) {
 
 function knowledgeEvidenceMeta(item: AgentKnowledgeEvidence) {
   const tier = {
-    localVerified: "本地数值资料",
-    localReference: "本地参考资料",
-    localAnalysis: "本地文件分析",
-    webReference: "联网参考资料",
+    localVerified: l("本地数值资料", "Local verified data"),
+    localReference: l("本地参考资料", "Local reference"),
+    localAnalysis: l("本地文件分析", "Local file analysis"),
+    webReference: l("联网参考资料", "Web reference"),
   }[item.sourceTier];
-  return `${tier} · ${item.sourceTitle || item.packId} · 可信度 ${Math.round(item.confidence * 100)}%`;
+  return l(
+    `${tier} · ${item.sourceTitle || item.packId} · 可信度 ${Math.round(item.confidence * 100)}%`,
+    `${tier} · ${item.sourceTitle || item.packId} · Confidence ${Math.round(item.confidence * 100)}%`,
+  );
 }
 
 async function clearConversation() {
@@ -284,7 +294,7 @@ async function clearConversation() {
 }
 
 function planExpiryLabel(plan: AgentActionPlan) {
-  return new Date(plan.expiresAtUnixSeconds * 1000).toLocaleTimeString("zh-CN", {
+  return new Date(plan.expiresAtUnixSeconds * 1000).toLocaleTimeString(uiLanguage.value === "en" ? "en-US" : "zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -304,9 +314,10 @@ async function confirmPlan(item: VisibleActionPlan) {
     item.status = result.status;
     emit("workspaceChanged");
   } catch (value) {
-    const message = visibleError(value);
+    const rawMessage = value instanceof Error ? value.message : String(value);
+    const message = localizeBackendText(rawMessage);
     item.error = message;
-    if (message.startsWith("正在执行")) {
+    if (rawMessage.startsWith("正在执行")) {
       // 仅因后台有其它任务在运行而暂未消费计划，保留待确认状态允许稍后重试。
       item.status = "pending";
     } else {
@@ -360,36 +371,42 @@ watch(
         <h2>AcuAI</h2>
       </div>
       <div class="header-actions">
-        <button type="button" title="清空当前对话" :disabled="isSending" @click="clearConversation">
-          清空对话
+        <button type="button" :title="l('清空当前对话', 'Clear current conversation')" :disabled="isSending" @click="clearConversation">
+          {{ l("清空对话", "Clear chat") }}
         </button>
       </div>
     </header>
 
-    <div v-if="isLoadingSettings && !settings" class="agent-empty">正在读取 AcuAI 设置...</div>
+    <div v-if="isLoadingSettings && !settings" class="agent-empty">{{ l("正在读取 AcuAI 设置...", "Loading AcuAI settings...") }}</div>
     <div v-else-if="!settings?.apiKeyConfigured" class="agent-empty">
-      <strong>尚未配置 DeepSeek 访问密钥</strong>
-      <span>配置后可用自然语言管理本地 MOD、冲突与搜索 MOD 页面。</span>
-      <button type="button" class="primary-action" @click="openSettings">前往设置</button>
+      <strong>{{ l("尚未配置 DeepSeek 访问密钥", "DeepSeek API key not configured") }}</strong>
+      <span>{{ l("配置后可用自然语言管理本地 MOD、冲突与搜索 MOD 页面。", "Configure it to manage local MODs, resolve conflicts, and search MOD pages in natural language.") }}</span>
+      <button type="button" class="primary-action" @click="openSettings">{{ l("前往设置", "Open Settings") }}</button>
     </div>
     <template v-else>
       <div ref="messageList" class="message-list" aria-live="polite" @scroll.passive="handleMessageListScroll">
         <div v-if="messages.length === 0" class="welcome-message">
-          <strong>DeepSeek V4 已就绪</strong>
-          <span>可以用自然语言查询、启停、调整冲突或改绑本地 MOD，也可以让助手联网搜索 MOD 页面（下载后直接拖入窗口导入）。</span>
+          <strong>{{ l("DeepSeek V4 已就绪", "DeepSeek V4 ready") }}</strong>
+          <span>{{ l("可以用自然语言查询、启停、调整冲突或改绑本地 MOD，也可以让助手联网搜索 MOD 页面（下载后直接拖入窗口导入）。", "Use natural language to query, toggle, resolve conflicts, or remap local MODs, or search online MOD pages (drag downloaded archives into the window to import).") }}</span>
           <div class="agent-quick-actions">
-            <button type="button" @click="sendQuickPrompt('帮我列出当前已启用的 MOD 和冲突情况')">
-              查看已启用与冲突
+            <button
+              type="button"
+              @click="sendQuickPrompt(l('帮我列出当前已启用的 MOD 和冲突情况', 'List my currently enabled MODs and any conflicts'))"
+            >
+              {{ l("查看已启用与冲突", "Enabled MODs & conflicts") }}
             </button>
-            <button type="button" @click="sendQuickPrompt('帮我找几个高评价的太刀外观 MOD')">
-              搜索太刀 MOD
+            <button
+              type="button"
+              @click="sendQuickPrompt(l('帮我找几个高评价的太刀外观 MOD', 'Find some highly rated Long Sword appearance MODs'))"
+            >
+              {{ l("搜索太刀 MOD", "Search Long Sword MODs") }}
             </button>
           </div>
         </div>
 
         <template v-for="message in messages" :key="message.id">
           <div class="chat-message" :class="message.role">
-            <span class="chat-sender">{{ message.role === "user" ? "你" : "AcuAI" }}</span>
+            <span class="chat-sender">{{ message.role === "user" ? l("你", "You") : "AcuAI" }}</span>
             <div
               v-if="message.role === 'assistant'"
               class="message-content markdown-body"
@@ -403,7 +420,7 @@ watch(
             v-if="message.role === 'assistant' && message.knowledgeEvidence.length"
             class="knowledge-evidence-card"
           >
-            <summary>本次实际资料来源（{{ message.knowledgeEvidence.length }}）</summary>
+            <summary>{{ l(`本次实际资料来源（${message.knowledgeEvidence.length}）`, `Sources used (${message.knowledgeEvidence.length})`) }}</summary>
             <ul>
               <li v-for="item in message.knowledgeEvidence" :key="item.evidenceId">
                 <a
@@ -425,51 +442,51 @@ watch(
           >
             <div class="plan-heading">
               <div>
-                <strong>{{ item.plan.title }}</strong>
-                <span>{{ item.plan.targetCount }} 个目标 · {{ planExpiryLabel(item.plan) }} 前有效</span>
+                <strong>{{ localizeBackendText(item.plan.title) }}</strong>
+                <span>{{ l(`${item.plan.targetCount} 个目标 · ${planExpiryLabel(item.plan)} 前有效`, `${item.plan.targetCount} targets · valid until ${planExpiryLabel(item.plan)}`) }}</span>
               </div>
               <span class="plan-status">
                 {{
                   item.status === "pending"
-                    ? "待确认"
+                    ? l("待确认", "Pending")
                     : item.status === "executing"
-                      ? "执行中"
+                      ? l("执行中", "Running")
                       : item.status === "cancelled"
-                        ? "已取消"
+                        ? l("已取消", "Cancelled")
                         : item.status === "failed"
-                          ? "执行失败"
+                          ? l("执行失败", "Failed")
                           : item.status === "partiallyFailed"
-                            ? "部分失败"
-                            : "已完成"
+                            ? l("部分失败", "Partially failed")
+                            : l("已完成", "Completed")
                 }}
               </span>
             </div>
-            <p>{{ item.plan.summary }}</p>
+            <p>{{ localizeBackendText(item.plan.summary) }}</p>
 
             <details open>
-              <summary>查看全部目标（{{ item.plan.targetCount }}）</summary>
+              <summary>{{ l(`查看全部目标（${item.plan.targetCount}）`, `View all targets (${item.plan.targetCount})`) }}</summary>
               <ol class="plan-targets">
                 <li v-for="target in item.plan.targets" :key="`${target.modId}:${target.detail}`">
                   <strong>{{ target.name }}</strong>
-                  <span>{{ target.detail }}</span>
+                  <span>{{ localizeBackendText(target.detail) }}</span>
                 </li>
               </ol>
             </details>
 
             <details v-if="item.plan.warnings.length" open class="plan-warnings">
-              <summary>注意事项（{{ item.plan.warnings.length }}）</summary>
+              <summary>{{ l(`注意事项（${item.plan.warnings.length}）`, `Notes (${item.plan.warnings.length})`) }}</summary>
               <ul>
-                <li v-for="warning in item.plan.warnings" :key="warning">{{ warning }}</li>
+                <li v-for="warning in item.plan.warnings" :key="warning">{{ localizeBackendText(warning) }}</li>
               </ul>
             </details>
 
             <div v-if="item.result" class="plan-result">
-              <strong>{{ item.result.message }}</strong>
+              <strong>{{ localizeBackendText(item.result.message) }}</strong>
               <span v-if="item.result.failedCount">
-                成功 {{ item.result.succeededCount }}，失败 {{ item.result.failedCount }}
+                {{ l(`成功 ${item.result.succeededCount}，失败 ${item.result.failedCount}`, `Succeeded ${item.result.succeededCount}, failed ${item.result.failedCount}`) }}
               </span>
               <ul v-if="item.result.warnings.length">
-                <li v-for="warning in item.result.warnings" :key="warning">{{ warning }}</li>
+                <li v-for="warning in item.result.warnings" :key="warning">{{ localizeBackendText(warning) }}</li>
               </ul>
             </div>
             <p v-if="item.error" class="plan-error">{{ item.error }}</p>
@@ -480,7 +497,7 @@ watch(
                 :disabled="isSending || Boolean(activePlanId)"
                 @click="cancelPlan(item)"
               >
-                取消
+                {{ l("取消", "Cancel") }}
               </button>
               <button
                 type="button"
@@ -489,7 +506,7 @@ watch(
                 :disabled="isSending || Boolean(activePlanId) || Boolean(props.operationBusy)"
                 @click="confirmPlan(item)"
               >
-                {{ props.operationBusy ? "等待当前任务" : "确认执行" }}
+                {{ props.operationBusy ? l("等待当前任务", "Waiting for current task") : l("确认执行", "Confirm & run") }}
               </button>
             </div>
           </section>
@@ -505,11 +522,11 @@ watch(
           rows="3"
           maxlength="4000"
           :disabled="isSending"
-          placeholder="询问本地 MOD，或描述想找的 MHW MOD（Enter 发送，Shift+Enter 换行）"
+          :placeholder="l('询问本地 MOD，或描述想找的 MHW MOD（Enter 发送，Shift+Enter 换行）', 'Ask about local MODs or describe an MHW MOD to find (Enter to send, Shift+Enter for newline)')"
           @keydown.enter.exact.prevent="sendMessage"
         />
         <button type="submit" class="send-button" :disabled="isSending || !input.trim()">
-          {{ isSending ? "回答中" : "发送" }}
+          {{ isSending ? l("回答中", "Replying") : l("发送", "Send") }}
         </button>
       </form>
     </template>

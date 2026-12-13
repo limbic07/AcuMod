@@ -10,6 +10,7 @@ import type {
   ModelReplacement,
 } from "../api/modLibrary";
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
+import { l, localizeBackendText, localizeCategoryName, localizeDomainTerm } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 interface DraftUnit {
@@ -158,7 +159,9 @@ const categoryDisplayOptions = computed(() => {
     const parent = cat.parentId ? byId.get(cat.parentId) : null;
     return {
       id: cat.id,
-      label: parent ? `${parent.name} / ${cat.name}` : cat.name,
+      label: parent
+        ? `${localizeCategoryName(parent.name)} / ${localizeCategoryName(cat.name)}`
+        : localizeCategoryName(cat.name),
     };
   });
 });
@@ -200,48 +203,62 @@ function unitHasSelectedGameRootFile(unit: DraftUnit): boolean {
 function unitValidationError(unit: DraftUnit): string | null {
   if (!unit.enabled) return null;
   const trimmed = unit.name.trim();
-  if (!trimmed) return "请填写 MOD 名称。";
+  if (!trimmed) return l("请填写 MOD 名称。", "Please enter a MOD name.");
   const key = trimmed.toLowerCase();
   if (existingNameSet.value.has(key)) {
-    return `与 MOD 库中已有项目「${trimmed}」重名，请修改名称。`;
+    return l(
+      `与 MOD 库中已有项目「${trimmed}」重名，请修改名称。`,
+      `Name "${trimmed}" already exists in the library. Please rename it.`,
+    );
   }
   if ((batchEnabledNameCounts.value.get(key) ?? 0) > 1) {
-    return `本次导入队列中存在重复名称「${trimmed}」，请区分名称。`;
+    return l(
+      `本次导入队列中存在重复名称「${trimmed}」，请区分名称。`,
+      `Duplicate name "${trimmed}" in this import queue. Please use distinct names.`,
+    );
   }
   if (unit.selectedSourcePaths.length === 0) {
-    return "请至少勾选一个要导入的文件。";
+    return l("请至少勾选一个要导入的文件。", "Please select at least one file to import.");
   }
   if (unit.requiresGameRootConfirmation && unitHasSelectedGameRootFile(unit) && !unit.allowGameRoot) {
-    return "包含游戏根目录文件，请先勾选下方的根目录部署确认。";
+    return l(
+      "包含游戏根目录文件，请先勾选下方的根目录部署确认。",
+      "Contains game-root files. Please check the game-root confirmation box below.",
+    );
   }
   return null;
 }
 
 function sourceValidationError(source: DraftSource): string | null {
   if (!source.enabled) return null;
-  if (source.error) return source.error;
+  if (source.error) return localizeBackendText(source.error);
   const enabledUnits = source.units.filter((u) => u.enabled);
-  if (!enabledUnits.length) return "至少勾选一个要导入的分支，或取消勾选整个来源。";
+  if (!enabledUnits.length) {
+    return l(
+      "至少勾选一个要导入的分支，或取消勾选整个来源。",
+      "Select at least one variant, or uncheck this source.",
+    );
+  }
   for (const unit of enabledUnits) {
     const err = unitValidationError(unit);
     if (err) return err;
   }
   if (source.asBranchGroup && enabledUnits.length >= 2 && !source.groupName.trim()) {
-    return "请填写分支组名称。";
+    return l("请填写分支组名称。", "Please enter a branch group name.");
   }
   return null;
 }
 
 function sourceStatusBadge(source: DraftSource): { label: string; tone: "ok" | "warn" | "error" | "muted" } {
-  if (source.error) return { label: "解析失败", tone: "error" };
-  if (!source.enabled) return { label: "已跳过", tone: "muted" };
-  if (sourceValidationError(source)) return { label: "需处理", tone: "warn" };
-  if (source.units.length > 1) return { label: `${source.units.length} 分支`, tone: "warn" };
+  if (source.error) return { label: l("解析失败", "Error"), tone: "error" };
+  if (!source.enabled) return { label: l("已跳过", "Skipped"), tone: "muted" };
+  if (sourceValidationError(source)) return { label: l("需处理", "Action Needed"), tone: "warn" };
+  if (source.units.length > 1) return { label: l(`${source.units.length} 分支`, `${source.units.length} Variants`), tone: "warn" };
   const unit = source.units[0];
   if (unit && unitSpecialFiles(unit).length > 0) {
-    return { label: "含额外文件", tone: "warn" };
+    return { label: l("含额外文件", "Extra Files"), tone: "warn" };
   }
-  return { label: "就绪", tone: "ok" };
+  return { label: l("就绪", "Ready"), tone: "ok" };
 }
 
 const summaryStats = computed(() => {
@@ -277,13 +294,13 @@ const canConfirmImport = computed(() => {
 function fileCategoryLabel(category: string): string {
   switch (category) {
     case "gameRootLoader":
-      return "加载器 / 根目录";
+      return l("加载器 / 根目录", "Loader / Game Root");
     case "unknownExtra":
-      return "外层文件";
+      return l("外层文件", "Outer File");
     case "nonGameExtra":
-      return "非游戏杂项";
+      return l("非游戏杂项", "Non-Game Extra");
     case "splCSharp":
-      return "SPL (C#) 插件";
+      return l("SPL (C#) 插件", "SPL (C#) Plugin");
     default:
       return "nativePC";
   }
@@ -297,16 +314,17 @@ function deployRootLabel(unit: DraftUnit): string {
   const hasRoot = selected.some(
     (f) => !f.deployRelativePath.replace(/\\/g, "/").toLowerCase().startsWith("nativepc/"),
   );
-  if (hasNative && hasRoot) return "nativePC + 游戏根目录";
-  if (hasRoot) return "游戏根目录";
+  if (hasNative && hasRoot) return l("nativePC + 游戏根目录", "nativePC + Game Root");
+  if (hasRoot) return l("游戏根目录", "Game Root");
   return "nativePC";
 }
 
 function formatTargetPill(target: ModelReplacement): string {
   const name = target.displayNames[0] || target.modelId;
   const localized = localizeGameText(name, props.gameTextLanguage);
-  if (target.subKind && target.subKind !== localized) {
-    return `${target.subKind} · ${localized}`;
+  const sub = localizeDomainTerm(target.subKind);
+  if (sub && sub !== localized) {
+    return `${sub} · ${localized}`;
   }
   return localized;
 }
@@ -413,21 +431,21 @@ function handleConfirm() {
     >
       <header class="import-modal-header">
         <div>
-          <h2 id="import-modal-title">导入 MOD</h2>
+          <h2 id="import-modal-title">{{ l("导入 MOD", "Import MOD") }}</h2>
           <p class="import-modal-subtitle">
-            <template v-if="isAnalyzing">正在解包并分析 MOD 结构与文件分类…</template>
+            <template v-if="isAnalyzing">{{ l("正在解包并分析 MOD 结构与文件分类…", "Extracting and analyzing MOD structure & files...") }}</template>
             <template v-else-if="plan">
-              确认名称、标签与要导入的文件；导入仅复制到本地 MOD 库，不会立即修改游戏目录。
+              {{ l("确认名称、标签与要导入的文件；导入仅复制到本地 MOD 库，不会立即修改游戏目录。", "Review name, tags, and files to import. Files are copied to your local library without modifying the game folder.") }}
             </template>
             <template v-else>
-              可直接拖动压缩包（.zip / .7z / .rar）或文件夹到窗口任意位置，或在下方手动选择。
+              {{ l("可直接拖动压缩包（.zip / .7z / .rar）或文件夹到窗口任意位置，或在下方手动选择。", "Drop archives (.zip / .7z / .rar) or folders anywhere on the window, or pick them below.") }}
             </template>
           </p>
         </div>
         <button
           type="button"
           class="import-close-btn"
-          aria-label="关闭"
+          :aria-label="l('关闭', 'Close')"
           :disabled="isAnalyzing || isExecuting"
           @click="$emit('close')"
         >
@@ -435,19 +453,19 @@ function handleConfirm() {
         </button>
       </header>
 
-      <p v-if="error" class="import-modal-error">{{ error }}</p>
+      <p v-if="error" class="import-modal-error">{{ localizeBackendText(error) }}</p>
 
       <!-- 状态 1：未选择来源时的空态选择区 -->
       <div v-if="!plan && !isAnalyzing" class="import-empty-dropzone">
         <div class="import-empty-icon"><UiIcon name="plus" /></div>
-        <h3>拖入 MOD 压缩包或文件夹</h3>
-        <p>支持单个或批量拖入 .zip / .7z / .rar 压缩包与本地文件夹，支持自动识别 nativePC、SPL、AsteraLoader 与多分支包。</p>
+        <h3>{{ l("拖入 MOD 压缩包或文件夹", "Drop MOD Archives or Folders") }}</h3>
+        <p>{{ l("支持单个或批量拖入 .zip / .7z / .rar 压缩包与本地文件夹，支持自动识别 nativePC、SPL、AsteraLoader 与多分支包。", "Drop one or more .zip / .7z / .rar archives or folders. Automatically detects nativePC, SPL, AsteraLoader, and multi-variant packs.") }}</p>
         <div class="import-empty-actions">
           <button type="button" class="import-primary-btn" @click="$emit('pickArchives')">
-            选择压缩包（可多选）
+            {{ l("选择压缩包（可多选）", "Select Archives") }}
           </button>
           <button type="button" class="import-secondary-btn" @click="$emit('pickFolder')">
-            选择文件夹
+            {{ l("选择文件夹", "Select Folder") }}
           </button>
         </div>
       </div>
@@ -455,7 +473,7 @@ function handleConfirm() {
       <!-- 状态 2：正在解包与分析 -->
       <div v-else-if="isAnalyzing" class="import-analyzing-state">
         <div class="import-spinner" aria-hidden="true" />
-        <p>正在解包并扫描目录结构、模型替换与附带文件，请稍候…</p>
+        <p>{{ l("正在解包并扫描目录结构、模型替换与附带文件，请稍候…", "Extracting and scanning structure, model targets, and extra files...") }}</p>
       </div>
 
       <!-- 状态 3：统一确认与编辑界面 -->
@@ -463,7 +481,7 @@ function handleConfirm() {
         <!-- 多包时左侧队列栏 -->
         <aside v-if="draftSources.length > 1" class="import-queue-sidebar">
           <div class="import-queue-header">
-            <span>导入队列（{{ draftSources.filter((s) => s.enabled).length }} / {{ draftSources.length }}）</span>
+            <span>{{ l(`导入队列（${draftSources.filter((s) => s.enabled).length} / ${draftSources.length}）`, `Import Queue (${draftSources.filter((s) => s.enabled).length} / ${draftSources.length})`) }}</span>
           </div>
           <ul class="import-queue-list">
             <li
@@ -491,8 +509,8 @@ function handleConfirm() {
         <!-- 主确认编辑区 -->
         <div v-if="activeSource" class="import-detail-pane">
           <div v-if="activeSource.error" class="import-alert tone-error">
-            <strong>{{ activeSource.displayName }} 解析失败</strong>
-            <p>{{ activeSource.error }}</p>
+            <strong>{{ l(`${activeSource.displayName} 解析失败`, `Failed to analyze ${activeSource.displayName}`) }}</strong>
+            <p>{{ localizeBackendText(activeSource.error) }}</p>
           </div>
 
           <template v-else>
@@ -503,41 +521,41 @@ function handleConfirm() {
                   <strong>
                     {{
                       activeSource.packageKind === "collection"
-                        ? `检测到 ${activeSource.units.length} 个子包 / MOD`
-                        : `检测到 ${activeSource.units.length} 个可选分支`
+                        ? l(`检测到 ${activeSource.units.length} 个子包 / MOD`, `Detected ${activeSource.units.length} sub-packages / MODs`)
+                        : l(`检测到 ${activeSource.units.length} 个可选分支`, `Detected ${activeSource.units.length} optional variants`)
                     }}
                   </strong>
                   <span class="import-muted">
                     {{
                       activeSource.asBranchGroup
-                        ? "已勾选的分支将合并为互斥分支组，便于一键切换。"
-                        : "已勾选的项目将分别作为独立 MOD 导入。"
+                        ? l("已勾选的分支将合并为互斥分支组，便于一键切换。", "Selected variants will be grouped together for one-click switching.")
+                        : l("已勾选的项目将分别作为独立 MOD 导入。", "Selected items will be imported as independent MODs.")
                     }}
                   </span>
                 </div>
                 <div class="import-inline-links">
                   <button type="button" class="import-link-btn" @click="toggleAllUnits(activeSource, true)">
-                    全选
+                    {{ l("全选", "Select All") }}
                   </button>
                   <button type="button" class="import-link-btn" @click="toggleAllUnits(activeSource, false)">
-                    全不选
+                    {{ l("全不选", "Deselect All") }}
                   </button>
                 </div>
               </div>
               <div class="import-branch-controls">
                 <label class="import-radio-label">
                   <input v-model="activeSource.asBranchGroup" type="radio" :value="true" />
-                  <span>作为分支组导入</span>
+                  <span>{{ l("作为分支组导入", "Import as Branch Group") }}</span>
                 </label>
                 <label class="import-radio-label">
                   <input v-model="activeSource.asBranchGroup" type="radio" :value="false" />
-                  <span>作为独立 MOD 导入</span>
+                  <span>{{ l("作为独立 MOD 导入", "Import as Standalone MODs") }}</span>
                 </label>
                 <label
                   v-if="activeSource.asBranchGroup && activeSource.units.filter((u) => u.enabled).length >= 2"
                   class="import-group-name-input"
                 >
-                  <span>分支组名称</span>
+                  <span>{{ l("分支组名称", "Group Name") }}</span>
                   <input v-model="activeSource.groupName" type="text" maxlength="120" />
                 </label>
               </div>
@@ -557,7 +575,7 @@ function handleConfirm() {
                 </label>
                 <div class="import-unit-pills">
                   <span class="import-pill">{{ deployRootLabel(unit) }}</span>
-                  <span class="import-pill">已选 {{ unit.selectedSourcePaths.length }} / {{ unit.files.length }} 文件</span>
+                  <span class="import-pill">{{ l(`已选 ${unit.selectedSourcePaths.length} / ${unit.files.length} 文件`, `${unit.selectedSourcePaths.length} / ${unit.files.length} files selected`) }}</span>
                   <span
                     v-for="target in unit.recognizedTargets.slice(0, 4)"
                     :key="`${target.modelKind}-${target.modelId}`"
@@ -572,13 +590,13 @@ function handleConfirm() {
                 <!-- 名称与备注 -->
                 <div class="import-fields-grid">
                   <label class="import-field">
-                    <span>MOD 名称</span>
+                    <span>{{ l("MOD 名称", "MOD Name") }}</span>
                     <div class="import-name-row">
                       <input
                         v-model="unit.name"
                         type="text"
                         maxlength="120"
-                        placeholder="输入 MOD 显示名称"
+                        :placeholder="l('输入 MOD 显示名称', 'Enter display name')"
                       />
                       <button
                         v-if="
@@ -589,17 +607,17 @@ function handleConfirm() {
                         class="import-secondary-btn compact"
                         @click="applySuggestedUniqueName(unit)"
                       >
-                        自动改名
+                        {{ l("自动改名", "Auto Rename") }}
                       </button>
                     </div>
                   </label>
                   <label class="import-field">
-                    <span>备注（可选）</span>
+                    <span>{{ l("备注（可选）", "Note (Optional)") }}</span>
                     <input
                       v-model="unit.note"
                       type="text"
                       maxlength="240"
-                      placeholder="例如：来源作者、前置要求或搭配说明"
+                      :placeholder="l('例如：来源作者、前置要求或搭配说明', 'e.g. author, prerequisites, or notes')"
                     />
                   </label>
                 </div>
@@ -609,22 +627,22 @@ function handleConfirm() {
                   {{ unitValidationError(unit) }}
                 </p>
                 <p v-if="unit.duplicateContentModName" class="import-inline-alert tone-warn">
-                  MOD 库中已有文件完全一致的项目「{{ unit.duplicateContentModName }}」，可确认是否需要重复导入。
+                  {{ l(`MOD 库中已有文件完全一致的项目「${unit.duplicateContentModName}」，可确认是否需要重复导入。`, `Identical files already exist in "${unit.duplicateContentModName}". Verify whether you want a duplicate copy.`) }}
                 </p>
 
                 <!-- 标签（分类）选择区 -->
                 <div class="import-tags-block">
                   <div class="import-tags-header">
-                    <span>标签 / 分类</span>
+                    <span>{{ l("标签 / 分类", "Tags / Categories") }}</span>
                     <label class="import-auto-tag-toggle">
                       <input v-model="unit.useAutoCategories" type="checkbox" />
-                      <span>保留自动识别标签</span>
+                      <span>{{ l("保留自动识别标签", "Keep auto-detected tags") }}</span>
                     </label>
                     <span
                       v-if="unit.useAutoCategories && unit.suggestedNewCategoryNames.length"
                       class="import-auto-tag-hint"
                     >
-                      将自动归入：{{ unit.suggestedNewCategoryNames.join("、") }}
+                      {{ l("将自动归入：", "Auto-assign: ") }}{{ unit.suggestedNewCategoryNames.map(localizeCategoryName).join(l("、", ", ")) }}
                     </span>
                   </div>
                   <div class="import-tag-chips">
@@ -643,14 +661,14 @@ function handleConfirm() {
                         v-model="newCategoryInputs[unit.unitId]"
                         type="text"
                         maxlength="40"
-                        placeholder="+ 新建标签"
+                        :placeholder="l('+ 新建标签', '+ New tag')"
                       />
                       <button
                         v-if="(newCategoryInputs[unit.unitId] || '').trim()"
                         type="submit"
                         class="import-link-btn"
                       >
-                        添加
+                        {{ l("添加", "Add") }}
                       </button>
                     </form>
                   </div>
@@ -663,7 +681,7 @@ function handleConfirm() {
                 >
                   <input v-model="unit.allowGameRoot" type="checkbox" />
                   <span>
-                    <strong>确认按游戏根目录部署</strong>：此包未包含标准 nativePC 目录，启用后所选文件将直接复制到 MHW 游戏根目录。
+                    <strong>{{ l("确认按游戏根目录部署", "Confirm Game-Root Deployment") }}</strong>{{ l("：此包未包含标准 nativePC 目录，启用后所选文件将直接复制到 MHW 游戏根目录。", ": No standard nativePC folder found. Selected files will be copied directly to the MHW game root when enabled.") }}
                   </span>
                 </label>
 
@@ -672,24 +690,23 @@ function handleConfirm() {
                   <div class="import-files-box-header">
                     <div>
                       <strong>
-                        附带 / 外层文件确认（已选
-                        {{
+                        {{ l("附带 / 外层文件确认（已选 ", "Extra / Outer Files (") }}{{
                           unitSpecialFiles(unit).filter((f) =>
                             unit.selectedSourcePaths.includes(f.sourcePath),
                           ).length
                         }}
-                        / {{ unitSpecialFiles(unit).length }}）
+                        / {{ unitSpecialFiles(unit).length }}{{ l("）", " selected)") }}
                       </strong>
                       <span class="import-muted">
-                        加载器根目录文件默认勾选；说明文档、预览图与杂项默认不勾，可按需自由勾选。
+                        {{ l("加载器根目录文件默认勾选；说明文档、预览图与杂项默认不勾，可按需自由勾选。", "Loader game-root files are checked by default; docs, preview images, and junk are unchecked by default.") }}
                       </span>
                     </div>
                     <div class="import-inline-links">
                       <button type="button" class="import-link-btn" @click="selectRecommendedFiles(unit)">
-                        仅选推荐
+                        {{ l("仅选推荐", "Recommended") }}
                       </button>
                       <button type="button" class="import-link-btn" @click="selectAllFiles(unit)">
-                        全选全部
+                        {{ l("全选全部", "Select All") }}
                       </button>
                       <button
                         v-if="unitStandardFiles(unit).length"
@@ -697,7 +714,7 @@ function handleConfirm() {
                         class="import-link-btn"
                         @click="selectOnlyStandardFiles(unit)"
                       >
-                        仅留标准文件
+                        {{ l("仅留标准文件", "Standard Only") }}
                       </button>
                     </div>
                   </div>
@@ -717,8 +734,8 @@ function handleConfirm() {
                             </span>
                             <small class="import-file-size">{{ formatFileSize(file.sizeBytes) }}</small>
                           </span>
-                          <small class="import-file-target">目标：{{ file.deployRelativePath }}</small>
-                          <small class="import-file-reason">{{ file.reason }}</small>
+                          <small class="import-file-target">{{ l("目标：", "Target: ") }}{{ file.deployRelativePath }}</small>
+                          <small class="import-file-reason">{{ localizeBackendText(file.reason) }}</small>
                         </span>
                       </label>
                     </li>
@@ -734,15 +751,14 @@ function handleConfirm() {
                   >
                     <span>
                       {{ unit.showStandardFiles ? "▾" : "▸" }}
-                      标准 MOD 文件（已选
-                      {{
+                      {{ l("标准 MOD 文件（已选 ", "Standard MOD Files (") }}{{
                         unitStandardFiles(unit).filter((f) =>
                           unit.selectedSourcePaths.includes(f.sourcePath),
                         ).length
                       }}
-                      / {{ unitStandardFiles(unit).length }} 个）
+                      / {{ unitStandardFiles(unit).length }}{{ l(" 个）", ")") }}
                     </span>
-                    <small class="import-muted">点击{{ unit.showStandardFiles ? "收起" : "展开查看或增删" }}</small>
+                    <small class="import-muted">{{ unit.showStandardFiles ? l("点击收起", "Click to collapse") : l("点击展开查看或增删", "Click to inspect or toggle") }}</small>
                   </button>
                   <ul v-if="unit.showStandardFiles" class="import-file-check-list compact">
                     <li v-for="file in unitStandardFiles(unit)" :key="file.sourcePath">
@@ -765,7 +781,7 @@ function handleConfirm() {
 
                 <!-- 单元级警告 -->
                 <ul v-if="unit.warnings.length" class="import-warning-list">
-                  <li v-for="w in unit.warnings" :key="w">{{ w }}</li>
+                  <li v-for="w in unit.warnings" :key="w">{{ localizeBackendText(w) }}</li>
                 </ul>
               </template>
             </div>
@@ -776,16 +792,16 @@ function handleConfirm() {
       <footer class="import-modal-footer">
         <div class="import-footer-summary">
           <template v-if="plan && !isAnalyzing">
-            将导入 <strong>{{ summaryStats.modCount }}</strong> 个 MOD（共
-            <strong>{{ summaryStats.selectedFileCount }}</strong> 个文件<template
+            {{ l("将导入 ", "Importing ") }}<strong>{{ summaryStats.modCount }}</strong>{{ l(" 个 MOD（共 ", " MOD(s) (") }}
+            <strong>{{ summaryStats.selectedFileCount }}</strong>{{ l(" 个文件", " files") }}<template
               v-if="summaryStats.skippedFileCount > 0"
-            >，未导入 {{ summaryStats.skippedFileCount }} 个附带/取消勾选文件</template>）
+            >{{ l(`，未导入 ${summaryStats.skippedFileCount} 个附带/取消勾选文件`, `, ${summaryStats.skippedFileCount} unchecked/extra skipped`) }}</template>{{ l("）", ")") }}
             <span v-if="summaryStats.issueCount > 0" class="import-footer-issue">
-              · 还有 {{ summaryStats.issueCount }} 项待处理
+              · {{ l(`还有 ${summaryStats.issueCount} 项待处理`, `${summaryStats.issueCount} issue(s) to resolve`) }}
             </span>
           </template>
           <template v-else-if="!isAnalyzing">
-            提示：也可随时直接将压缩包或文件夹拖入 Acumod 主窗口。
+            {{ l("提示：也可随时直接将压缩包或文件夹拖入 Acumod 主窗口。", "Tip: You can drop archives or folders anywhere onto the main window anytime.") }}
           </template>
         </div>
         <div class="import-footer-actions">
@@ -796,7 +812,7 @@ function handleConfirm() {
             :disabled="isExecuting"
             @click="$emit('pickArchives')"
           >
-            重新选择
+            {{ l("重新选择", "Pick Again") }}
           </button>
           <button
             type="button"
@@ -804,7 +820,7 @@ function handleConfirm() {
             :disabled="isAnalyzing || isExecuting"
             @click="$emit('close')"
           >
-            取消
+            {{ l("取消", "Cancel") }}
           </button>
           <button
             v-if="plan"
@@ -813,7 +829,7 @@ function handleConfirm() {
             :disabled="!canConfirmImport"
             @click="handleConfirm"
           >
-            {{ isExecuting ? "导入中…" : "确认导入到 MOD 库" }}
+            {{ isExecuting ? l("导入中…", "Importing...") : l("确认导入到 MOD 库", "Confirm Import") }}
           </button>
         </div>
       </footer>

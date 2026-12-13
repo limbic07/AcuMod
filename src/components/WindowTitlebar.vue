@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { l } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const appWindow = getCurrentWindow();
@@ -72,8 +73,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn"
-        aria-label="最小化"
-        title="最小化"
+        :aria-label="l('最小化', 'Minimize')"
+        :title="l('最小化', 'Minimize')"
         @click.stop="minimizeWindow"
       >
         <svg viewBox="0 0 12 12" aria-hidden="true">
@@ -83,8 +84,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn"
-        :aria-label="isMaximized ? '向下还原' : '最大化'"
-        :title="isMaximized ? '向下还原' : '最大化'"
+        :aria-label="isMaximized ? l('向下还原', 'Restore') : l('最大化', 'Maximize')"
+        :title="isMaximized ? l('向下还原', 'Restore') : l('最大化', 'Maximize')"
         @click.stop="toggleMaximizeWindow"
       >
         <svg v-if="!isMaximized" viewBox="0 0 12 12" aria-hidden="true">
@@ -98,8 +99,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn close"
-        aria-label="关闭"
-        title="关闭"
+        :aria-label="l('关闭', 'Close')"
+        :title="l('关闭', 'Close')"
         @click.stop="closeWindow"
       >
         <svg viewBox="0 0 12 12" aria-hidden="true">

@@ -3,6 +3,7 @@ import type {
   ModBranchGroup,
   ModConflictGroup,
 } from "../api/modLibrary";
+import { l } from "../i18n";
 import { compareNaturalText } from "./textSort";
 
 const MIN_PATH_COVERAGE = 0.9;
@@ -291,14 +292,15 @@ function commonNamePrefix(names: string[]) {
 }
 
 function suggestedGroupName(indexes: ModSimilarityIndex[], sharedTargetLabels: string[]) {
+  const suffix = l("分支组", "Variant Group");
   const prefix = commonNamePrefix(indexes.map((index) => index.mod.originalName || index.mod.name));
   if (prefix.length >= 4) {
-    return `${prefix} 分支组`;
+    return `${prefix} ${suffix}`;
   }
   if (sharedTargetLabels.length) {
-    return `${sharedTargetLabels[0]} 分支组`;
+    return `${sharedTargetLabels[0]} ${suffix}`;
   }
-  return `${indexes[0].mod.name} 分支组`;
+  return `${indexes[0].mod.name} ${suffix}`;
 }
 
 export function buildBranchGroupSuggestions(

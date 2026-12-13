@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { ModPreset } from "../api/modLibrary";
+import { l, localizeCategoryName } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -81,26 +82,26 @@ function handleApply(preset: ModPreset) {
         class="preset-trigger"
         :class="{ active: isOpen }"
         :aria-expanded="isOpen"
-        title="切换或管理 MOD 预设"
+        :title="l('切换或管理 MOD 预设', 'Switch or manage MOD presets')"
         @click="isOpen = !isOpen"
       >
         <UiIcon name="layers" />
-        <span>预设</span>
+        <span>{{ l("预设", "Presets") }}</span>
         <UiIcon name="chevron" class="preset-chevron" :class="{ expanded: isOpen }" />
       </button>
       <span
         v-if="activePreset"
         class="active-preset-label"
-        :title="`当前预设：${activePreset.name}`"
+        :title="l(`当前预设：${activePreset.name}`, `Active preset: ${localizeCategoryName(activePreset.name)}`)"
       >
-        {{ activePreset.name }}
+        {{ localizeCategoryName(activePreset.name) }}
       </span>
     </div>
 
-    <div v-if="isOpen" class="preset-popover" role="region" aria-label="MOD 预设管理">
+    <div v-if="isOpen" class="preset-popover" role="region" :aria-label="l('MOD 预设管理', 'MOD Preset Manager')">
       <div class="preset-popover-header">
-        <strong>MOD 预设</strong>
-        <button type="button" class="close-popover" aria-label="关闭预设面板" @click="isOpen = false">
+        <strong>{{ l("MOD 预设", "MOD Presets") }}</strong>
+        <button type="button" class="close-popover" :aria-label="l('关闭预设面板', 'Close presets')" @click="isOpen = false">
           ×
         </button>
       </div>
@@ -112,15 +113,15 @@ function handleApply(preset: ModPreset) {
             type="text"
             maxlength="60"
             :disabled="isBusy"
-            placeholder="新预设名称（如：联机纯净、太刀外观）"
+            :placeholder="l('新预设名称（如：联机纯净、太刀外观）', 'New preset name (e.g. Clean Co-op, LS Cosmetics)')"
           />
           <button type="submit" class="primary-cmd" :disabled="isBusy || !newPresetName.trim()">
-            保存当前
+            {{ l("保存当前", "Save Current") }}
           </button>
         </div>
         <label class="remap-toggle-row">
           <input v-model="newIncludeRemaps" type="checkbox" :disabled="isBusy" />
-          <span>模型改绑随预设变化（默认关闭）</span>
+          <span>{{ l("模型改绑随预设变化（默认关闭）", "Include model remaps with preset (off by default)") }}</span>
         </label>
       </form>
 
@@ -139,20 +140,20 @@ function handleApply(preset: ModPreset) {
                 @keydown.esc.stop="cancelRename"
               />
               <button type="button" class="primary-cmd" :disabled="isBusy || !renamingDraft.trim()" @click="submitRename(preset.id)">
-                确定
+                {{ l("确定", "Save") }}
               </button>
               <button type="button" class="subtle-cmd" :disabled="isBusy" @click="cancelRename">
-                取消
+                {{ l("取消", "Cancel") }}
               </button>
             </div>
           </template>
           <template v-else>
             <div class="preset-item-top">
               <div class="preset-meta">
-                <strong>{{ preset.name }}</strong>
-                <span v-if="preset.isActive" class="match-badge active">使用中</span>
-                <span v-else-if="isCurrentMatch(preset)" class="match-badge">已匹配</span>
-                <small>{{ preset.enabledModIds.length }} 个 MOD</small>
+                <strong>{{ localizeCategoryName(preset.name) }}</strong>
+                <span v-if="preset.isActive" class="match-badge active">{{ l("使用中", "Active") }}</span>
+                <span v-else-if="isCurrentMatch(preset)" class="match-badge">{{ l("已匹配", "Matched") }}</span>
+                <small>{{ l(`${preset.enabledModIds.length} 个 MOD`, `${preset.enabledModIds.length} MODs`) }}</small>
               </div>
               <div class="preset-actions">
                 <button
@@ -161,23 +162,23 @@ function handleApply(preset: ModPreset) {
                   :disabled="isBusy"
                   @click="handleApply(preset)"
                 >
-                  应用
+                  {{ l("应用", "Apply") }}
                 </button>
                 <button
                   type="button"
                   class="subtle-cmd"
                   :disabled="isBusy"
-                  title="用当前已启用 MOD 和改绑覆盖更新此预设"
+                  :title="l('用当前已启用 MOD 和改绑覆盖更新此预设', 'Overwrite this preset with currently enabled MODs and remaps')"
                   @click="$emit('overwrite', preset)"
                 >
-                  覆盖
+                  {{ l("覆盖", "Overwrite") }}
                 </button>
                 <button
                   type="button"
                   class="icon-cmd"
                   :disabled="isBusy"
-                  title="重命名预设"
-                  aria-label="重命名预设"
+                  :title="l('重命名预设', 'Rename preset')"
+                  :aria-label="l('重命名预设', 'Rename preset')"
                   @click="startRename(preset)"
                 >
                   <UiIcon name="edit" />
@@ -186,8 +187,8 @@ function handleApply(preset: ModPreset) {
                   type="button"
                   class="icon-cmd danger"
                   :disabled="isBusy || presets.length <= 1"
-                  :title="presets.length <= 1 ? '至少保留一个预设' : '删除预设'"
-                  aria-label="删除预设"
+                  :title="presets.length <= 1 ? l('至少保留一个预设', 'Keep at least one preset') : l('删除预设', 'Delete preset')"
+                  :aria-label="l('删除预设', 'Delete preset')"
                   @click="$emit('delete', preset)"
                 >
                   <UiIcon name="trash" />
@@ -208,15 +209,15 @@ function handleApply(preset: ModPreset) {
                 "
               />
               <span>
-                改绑跟随预设
-                <small v-if="remapCount(preset)">（已存 {{ remapCount(preset) }} 个改绑）</small>
+                {{ l("改绑跟随预设", "Sync model remaps") }}
+                <small v-if="remapCount(preset)">{{ l(`（已存 ${remapCount(preset)} 个改绑）`, ` (${remapCount(preset)} saved)`) }}</small>
               </span>
             </label>
           </template>
         </li>
       </ul>
       <p v-else class="preset-empty">
-        还没有保存过预设。输入名称即可将当前已启用的 {{ currentEnabledModIds.length }} 个 MOD 保存为预设。
+        {{ l(`还没有保存过预设。输入名称即可将当前已启用的 ${currentEnabledModIds.length} 个 MOD 保存为预设。`, `No presets yet. Enter a name to save the ${currentEnabledModIds.length} currently enabled MODs as a preset.`) }}
       </p>
     </div>
   </section>

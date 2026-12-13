@@ -4,6 +4,7 @@ import type {
   BranchGroupSuggestion,
   BranchGroupSuggestionSelection,
 } from "../domain/branchGroupSuggestions";
+import { l } from "../i18n";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -91,15 +92,15 @@ function confirmSelections() {
     >
       <header class="suggestion-heading">
         <div>
-          <h2 id="branch-suggestion-title">自动创建分支组</h2>
-          <p>{{ props.suggestions.length }} 组建议</p>
+          <h2 id="branch-suggestion-title">{{ l("自动创建分支组", "Auto-Group Variants") }}</h2>
+          <p>{{ l(`${props.suggestions.length} 组建议`, `${props.suggestions.length} suggestion(s)`) }}</p>
         </div>
         <button
           type="button"
           class="close-button"
           :disabled="props.isBusy"
-          aria-label="关闭"
-          title="关闭"
+          :aria-label="l('关闭', 'Close')"
+          :title="l('关闭', 'Close')"
           @click="$emit('close')"
         >
           &times;
@@ -114,7 +115,7 @@ function confirmSelections() {
           :disabled="props.isBusy"
           @change="toggleAll"
         />
-        <span>全选建议</span>
+        <span>{{ l("全选建议", "Select all suggestions") }}</span>
       </label>
 
       <div v-if="props.suggestions.length" class="suggestion-table-wrap">
@@ -127,10 +128,10 @@ function confirmSelections() {
           </colgroup>
           <thead>
             <tr>
-              <th scope="col">选择</th>
-              <th scope="col">分支组名称</th>
-              <th scope="col">包含 MOD</th>
-              <th scope="col">识别依据</th>
+              <th scope="col">{{ l("选择", "Select") }}</th>
+              <th scope="col">{{ l("分支组名称", "Branch Group Name") }}</th>
+              <th scope="col">{{ l("包含 MOD", "Included MODs") }}</th>
+              <th scope="col">{{ l("识别依据", "Signals") }}</th>
             </tr>
           </thead>
           <tbody>
@@ -140,7 +141,7 @@ function confirmSelections() {
                   type="checkbox"
                   :checked="selectedSuggestionIds.has(suggestion.id)"
                   :disabled="props.isBusy"
-                  :aria-label="`选择 ${suggestion.suggestedName}`"
+                  :aria-label="l(`选择 ${suggestion.suggestedName}`, `Select ${suggestion.suggestedName}`)"
                   @change="toggleSuggestion(suggestion.id, $event)"
                 />
               </td>
@@ -150,26 +151,29 @@ function confirmSelections() {
                   class="group-name-input"
                   maxlength="120"
                   :disabled="props.isBusy"
-                  aria-label="分支组名称"
+                  :aria-label="l('分支组名称', 'Branch group name')"
                 />
               </td>
               <td>
                 <ul class="member-list">
                   <li v-for="member in suggestion.members" :key="member.modId">
                     <strong>{{ member.name }}</strong>
-                    <span>{{ member.enabled ? "已启用" : "未启用" }} · {{ member.fileCount }} 个文件</span>
+                    <span>
+                      {{ member.enabled ? l("已启用", "Enabled") : l("未启用", "Disabled") }} ·
+                      {{ l(`${member.fileCount} 个文件`, `${member.fileCount} files`) }}
+                    </span>
                   </li>
                 </ul>
               </td>
               <td>
                 <div class="evidence-list">
-                  <span>全部共同文件 {{ suggestion.sharedFileCount }}</span>
-                  <span>最低相似度 {{ suggestion.similarityPercent }}%</span>
+                  <span>{{ l(`全部共同文件 ${suggestion.sharedFileCount}`, `Shared files: ${suggestion.sharedFileCount}`) }}</span>
+                  <span>{{ l(`最低相似度 ${suggestion.similarityPercent}%`, `Min similarity: ${suggestion.similarityPercent}%`) }}</span>
                   <span v-if="suggestion.minimumNameSimilarityPercent">
-                    名称相似 {{ suggestion.minimumNameSimilarityPercent }}%
+                    {{ l(`名称相似 ${suggestion.minimumNameSimilarityPercent}%`, `Name similarity: ${suggestion.minimumNameSimilarityPercent}%`) }}
                   </span>
-                  <span v-if="suggestion.sameImportSource">相同导入来源</span>
-                  <span v-if="suggestion.conflictPairCount">冲突关系 {{ suggestion.conflictPairCount }}</span>
+                  <span v-if="suggestion.sameImportSource">{{ l("相同导入来源", "Same import source") }}</span>
+                  <span v-if="suggestion.conflictPairCount">{{ l(`冲突关系 ${suggestion.conflictPairCount}`, `Conflicts: ${suggestion.conflictPairCount}`) }}</span>
                   <span v-for="label in suggestion.sharedTargetLabels" :key="label">{{ label }}</span>
                 </div>
               </td>
@@ -177,13 +181,13 @@ function confirmSelections() {
           </tbody>
         </table>
       </div>
-      <p v-else class="empty-state">没有识别到可建议的分支组。</p>
+      <p v-else class="empty-state">{{ l("没有识别到可建议的分支组。", "No branch group suggestions found.") }}</p>
       <p v-if="props.error" class="error-message">{{ props.error }}</p>
 
       <footer class="dialog-actions">
-        <span>已选择 {{ selectedCount }} 组</span>
+        <span>{{ l(`已选择 ${selectedCount} 组`, `${selectedCount} selected`) }}</span>
         <button type="button" class="secondary-button" :disabled="props.isBusy" @click="$emit('close')">
-          取消
+          {{ l("取消", "Cancel") }}
         </button>
         <button
           type="button"
@@ -191,7 +195,7 @@ function confirmSelections() {
           :disabled="!selectedCount || props.isBusy"
           @click="confirmSelections"
         >
-          {{ props.isBusy ? "创建中" : `创建 ${selectedCount} 组` }}
+          {{ props.isBusy ? l("创建中", "Creating...") : l(`创建 ${selectedCount} 组`, `Create ${selectedCount} Group(s)`) }}
         </button>
       </footer>
     </section>

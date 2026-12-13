@@ -8,6 +8,7 @@ import {
 } from "../api/studioPreview";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
+import { l, localizeCategoryName, localizeDomainTerm } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -96,7 +97,7 @@ const isActionDisabled = computed(
 const categoryNames = computed(() => {
   const m = activeMod.value;
   if (!m) return [];
-  const byId = new Map(props.categories.map((c) => [c.id, c.name]));
+  const byId = new Map(props.categories.map((c) => [c.id, localizeCategoryName(c.name)]));
   return m.categoryIds.map((id) => byId.get(id)).filter((name): name is string => Boolean(name));
 });
 
@@ -104,15 +105,23 @@ const conflictSummary = computed(() => {
   const m = activeMod.value;
   if (!m) return "";
   if (m.partiallyOverridden) {
-    return "已启用，部分文件被更高优先级 MOD 覆盖";
+    return l(
+      "已启用，部分文件被更高优先级 MOD 覆盖",
+      "Enabled; some files are overridden by higher-priority MODs",
+    );
   }
   if (!props.conflictingModIds.has(m.id)) {
-    return "当前无启用冲突";
+    return l("当前无启用冲突", "No active conflicts");
   }
   const partners = props.conflictPartnerNames[m.id] ?? [];
-  if (!partners.length) return "存在启用中的文件冲突";
-  const shown = partners.slice(0, 2).join("、");
-  return partners.length > 2 ? `与 ${shown} 等 ${partners.length} 个 MOD 存在冲突` : `与 ${shown} 存在冲突`;
+  if (!partners.length) return l("存在启用中的文件冲突", "Has active file conflicts");
+  const shown = partners.slice(0, 2).join(l("、", ", "));
+  return partners.length > 2
+    ? l(
+        `与 ${shown} 等 ${partners.length} 个 MOD 存在冲突`,
+        `Conflicts with ${shown} and ${partners.length - 2} more MOD(s)`,
+      )
+    : l(`与 ${shown} 存在冲突`, `Conflicts with ${shown}`);
 });
 
 function formatReplacement(rep: InstalledModSummary["modelReplacements"][number]) {
@@ -122,7 +131,7 @@ function formatReplacement(rep: InstalledModSummary["modelReplacements"][number]
       ? armorTargetDisplayLabel(rep.displayNames, rep.modelId, localize)
       : localize(rep.displayNames[0])
     : rep.modelId;
-  return `${rep.subKind || rep.modelKind} · ${primary}`;
+  return `${localizeDomainTerm(rep.subKind || rep.modelKind)} · ${primary}`;
 }
 
 async function loadFullCover(modId: string) {
@@ -187,7 +196,7 @@ onBeforeUnmount(() => {
       class="mod-detail-backdrop"
       role="dialog"
       aria-modal="true"
-      :aria-label="`MOD 详情：${activeMod.name}`"
+      :aria-label="l(`MOD 详情：${activeMod.name}`, `MOD details: ${activeMod.name}`)"
       @click.self="emit('close')"
     >
       <div class="mod-detail-modal">
@@ -196,20 +205,20 @@ onBeforeUnmount(() => {
             <div class="mod-detail-title-line">
               <h3>{{ props.branchGroup ? props.branchGroup.name : activeMod.name }}</h3>
               <span v-if="props.branchGroup" class="mod-detail-pill branch">
-                分支组 · {{ props.branchMods.length }} 项
+                {{ l(`分支组 · ${props.branchMods.length} 项`, `Branch Group · ${props.branchMods.length}`) }}
               </span>
               <span class="mod-detail-pill" :class="activeMod.enabled ? 'enabled' : 'disabled'">
-                {{ activeMod.enabled ? "已启用" : "未启用" }}
+                {{ activeMod.enabled ? l("已启用", "Enabled") : l("未启用", "Disabled") }}
               </span>
             </div>
             <p v-if="props.branchGroup" class="mod-detail-subtitle">
-              当前查看分支：{{ activeMod.name }}
+              {{ l(`当前查看分支：${activeMod.name}`, `Viewing branch: ${activeMod.name}`) }}
             </p>
           </div>
           <button
             type="button"
             class="mod-detail-close"
-            aria-label="关闭 MOD 详情"
+            :aria-label="l('关闭 MOD 详情', 'Close MOD details')"
             @click="emit('close')"
           >
             <UiIcon name="close" />
@@ -248,15 +257,15 @@ onBeforeUnmount(() => {
               <div v-else class="mod-detail-cover-empty">
                 <UiIcon name="gallery" class="empty-glyph" />
                 <span>{{ activeMod.name }}</span>
-                <small>暂无实机外观封面</small>
+                <small>{{ l("暂无实机外观封面", "No in-game cover yet") }}</small>
               </div>
 
               <div v-if="isCapturingActive" class="mod-detail-busy-mask">
                 <UiIcon name="loader" class="spinning-icon" />
-                <span>正在游戏内拍摄实机封面…</span>
+                <span>{{ l("正在游戏内拍摄实机封面…", "Capturing in-game cover...") }}</span>
               </div>
               <span v-else-if="loadingFull && !fullCover && activeCover" class="mod-detail-hd-badge">
-                加载高清图中…
+                {{ l("加载高清图中…", "Loading HD cover...") }}
               </span>
             </div>
 
@@ -270,7 +279,7 @@ onBeforeUnmount(() => {
               >
                 <UiIcon v-if="isCapturingActive" name="loader" class="spinning-icon" />
                 <UiIcon v-else name="camera" />
-                <span>{{ activeCover ? "重拍封面" : "拍实机封面" }}</span>
+                <span>{{ activeCover ? l("重拍封面", "Recapture") : l("拍实机封面", "Capture Cover") }}</span>
               </button>
               <button
                 v-if="activeCover"
@@ -280,7 +289,7 @@ onBeforeUnmount(() => {
                 @click="emit('deleteStudioCover', activeMod.id)"
               >
                 <UiIcon name="trash" />
-                <span>删除封面</span>
+                <span>{{ l("删除封面", "Delete Cover") }}</span>
               </button>
             </div>
             <p v-if="props.captureError" class="mod-detail-capture-error">
@@ -299,7 +308,7 @@ onBeforeUnmount(() => {
               >
                 <UiIcon v-if="isTogglingActive" name="loader" class="spinning-icon" />
                 <UiIcon v-else name="power" />
-                <span>{{ activeMod.enabled ? "禁用此 MOD" : "启用此 MOD" }}</span>
+                <span>{{ activeMod.enabled ? l("禁用此 MOD", "Disable MOD") : l("启用此 MOD", "Enable MOD") }}</span>
               </button>
               <button
                 v-if="hasRemappableTarget"
@@ -309,7 +318,7 @@ onBeforeUnmount(() => {
                 @click="emit('manageRemap', activeMod)"
               >
                 <UiIcon name="swap" />
-                <span>模型改绑</span>
+                <span>{{ l("模型改绑", "Remap Model") }}</span>
               </button>
               <button
                 type="button"
@@ -318,7 +327,7 @@ onBeforeUnmount(() => {
                 @click="emit('openFolder', activeMod)"
               >
                 <UiIcon name="folder" />
-                <span>打开目录</span>
+                <span>{{ l("打开目录", "Open Folder") }}</span>
               </button>
               <button
                 type="button"
@@ -327,37 +336,37 @@ onBeforeUnmount(() => {
                 @click="emit('uninstall', activeMod)"
               >
                 <UiIcon name="trash" />
-                <span>卸载</span>
+                <span>{{ l("卸载", "Uninstall") }}</span>
               </button>
             </div>
 
             <dl class="mod-detail-facts">
               <div>
-                <dt>分类</dt>
-                <dd>{{ categoryNames.length ? categoryNames.join("、") : "未分类" }}</dd>
+                <dt>{{ l("分类", "Categories") }}</dt>
+                <dd>{{ categoryNames.length ? categoryNames.join(l("、", ", ")) : l("未分类", "Uncategorized") }}</dd>
               </div>
               <div>
-                <dt>冲突状态</dt>
+                <dt>{{ l("冲突状态", "Conflicts") }}</dt>
                 <dd :class="{ 'is-warn': props.conflictingModIds.has(activeMod.id) || activeMod.partiallyOverridden }">
                   {{ conflictSummary }}
                 </dd>
               </div>
               <div>
-                <dt>原始名称</dt>
+                <dt>{{ l("原始名称", "Original Name") }}</dt>
                 <dd>{{ activeMod.originalName }}</dd>
               </div>
               <div>
-                <dt>备注</dt>
-                <dd>{{ activeMod.note || "无备注" }}</dd>
+                <dt>{{ l("备注", "Note") }}</dt>
+                <dd>{{ activeMod.note || l("无备注", "No note") }}</dd>
               </div>
               <div>
-                <dt>文件数量</dt>
-                <dd>{{ activeMod.fileCount }} 个文件</dd>
+                <dt>{{ l("文件数量", "Files") }}</dt>
+                <dd>{{ l(`${activeMod.fileCount} 个文件`, `${activeMod.fileCount} file(s)`) }}</dd>
               </div>
             </dl>
 
             <section class="mod-detail-section">
-              <h4>替换目标</h4>
+              <h4>{{ l("替换目标", "Replacement Targets") }}</h4>
               <ul v-if="activeMod.modelReplacements.length" class="replacement-list">
                 <li
                   v-for="rep in activeMod.modelReplacements"
@@ -366,11 +375,11 @@ onBeforeUnmount(() => {
                   {{ formatReplacement(rep) }}
                 </li>
               </ul>
-              <p v-else class="detail-muted">未识别到游戏内替换目标。</p>
+              <p v-else class="detail-muted">{{ l("未识别到游戏内替换目标。", "No in-game replacement targets detected.") }}</p>
             </section>
 
             <details class="mod-detail-files">
-              <summary>查看文件清单（{{ activeMod.fileCount }}）</summary>
+              <summary>{{ l(`查看文件清单（${activeMod.fileCount}）`, `View file list (${activeMod.fileCount})`) }}</summary>
               <ul>
                 <li v-for="file in activeMod.files" :key="file.deployRelativePath">
                   {{ file.deployRelativePath }}

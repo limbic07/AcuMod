@@ -9,6 +9,7 @@ import {
   type AgentSettings,
   type DeepSeekModel,
 } from "../api/agent";
+import { l } from "../i18n";
 
 const settings = ref<AgentSettings | null>(null);
 const apiKey = ref("");
@@ -53,7 +54,10 @@ async function saveApiKey() {
   try {
     settings.value = await setDeepSeekApiKey(apiKey.value);
     apiKey.value = "";
-    resultMessage.value = "访问密钥已保存到 Windows 凭据管理器。";
+    resultMessage.value = l(
+      "访问密钥已保存到 Windows 凭据管理器。",
+      "API key saved to Windows Credential Manager.",
+    );
   } catch (value) {
     error.value = visibleError(value);
   } finally {
@@ -68,8 +72,11 @@ async function removeApiKey() {
   try {
     settings.value = await deleteDeepSeekApiKey();
     resultMessage.value = settings.value.apiKeyConfigured
-      ? "已删除凭据管理器中的 Key，环境变量仍在生效。"
-      : "DeepSeek 访问密钥已删除。";
+      ? l(
+          "已删除凭据管理器中的 Key，环境变量仍在生效。",
+          "Removed key from Credential Manager; environment variable is still active.",
+        )
+      : l("DeepSeek 访问密钥已删除。", "DeepSeek API key deleted.");
   } catch (value) {
     error.value = visibleError(value);
   } finally {
@@ -83,7 +90,7 @@ async function testConnection() {
   resultMessage.value = "";
   try {
     const result = await testAgentConnection();
-    resultMessage.value = `${result.message} ${result.elapsedMillis} 毫秒`;
+    resultMessage.value = `${result.message} (${result.elapsedMillis} ${l("毫秒", "ms")})`;
   } catch (value) {
     error.value = visibleError(value);
   } finally {
@@ -101,7 +108,7 @@ onMounted(() => {
     <div class="agent-settings-heading">
       <div>
         <h2>AcuAI</h2>
-        <p>使用 DeepSeek V4 管理本地 MOD、冲突、模型改绑并搜索 MOD 页面。</p>
+        <p>{{ l("使用 DeepSeek V4 管理本地 MOD、冲突、模型改绑并搜索 MOD 页面。", "Manage local MODs, conflicts, model remaps, and search MOD pages with DeepSeek V4.") }}</p>
       </div>
       <div class="agent-settings-actions">
         <button
@@ -109,14 +116,14 @@ onMounted(() => {
           :disabled="isLoading || isTestingConnection || !settings?.apiKeyConfigured"
           @click="testConnection"
         >
-          {{ isTestingConnection ? "测试中" : "测试连接" }}
+          {{ isTestingConnection ? l("测试中", "Testing...") : l("测试连接", "Test Connection") }}
         </button>
       </div>
     </div>
 
     <div v-if="settings" class="agent-settings-grid">
       <label>
-        <span>模型</span>
+        <span>{{ l("模型", "Model") }}</span>
         <select :value="settings.model" :disabled="isSavingKey" @change="updateModel">
           <option value="v4Flash">DeepSeek V4 Flash</option>
           <option value="v4Pro">DeepSeek V4 Pro</option>
@@ -124,17 +131,17 @@ onMounted(() => {
       </label>
 
       <div class="credential-status">
-        <span>访问密钥</span>
+        <span>{{ l("访问密钥", "API Key") }}</span>
         <strong v-if="settings.apiKeyConfigured">
           {{ settings.apiKeyHint }} ·
-          {{ settings.apiKeySource === "environment" ? "环境变量" : "Windows 凭据" }}
+          {{ settings.apiKeySource === "environment" ? l("环境变量", "Environment Variable") : l("Windows 凭据", "Windows Credential") }}
         </strong>
-        <strong v-else>未配置</strong>
+        <strong v-else>{{ l("未配置", "Not configured") }}</strong>
       </div>
     </div>
 
     <form class="api-key-form" @submit.prevent="saveApiKey">
-      <label for="deepseek-api-key">DeepSeek 访问密钥</label>
+      <label for="deepseek-api-key">{{ l("DeepSeek 访问密钥", "DeepSeek API Key") }}</label>
       <div>
         <input
           id="deepseek-api-key"
@@ -144,7 +151,7 @@ onMounted(() => {
           placeholder="sk-..."
         />
         <button type="submit" :disabled="isSavingKey || !apiKey.trim()">
-          {{ isSavingKey ? "保存中" : "保存" }}
+          {{ isSavingKey ? l("保存中", "Saving...") : l("保存", "Save") }}
         </button>
         <button
           v-if="settings?.apiKeySource === 'credentialManager'"
@@ -153,12 +160,12 @@ onMounted(() => {
           :disabled="isSavingKey"
           @click="removeApiKey"
         >
-          删除
+          {{ l("删除", "Delete") }}
         </button>
       </div>
     </form>
 
-    <p v-if="isLoading" class="settings-message">正在读取 AcuAI 设置...</p>
+    <p v-if="isLoading" class="settings-message">{{ l("正在读取 AcuAI 设置...", "Loading AcuAI settings...") }}</p>
     <p v-else-if="error" class="settings-message error">{{ error }}</p>
     <p v-else-if="resultMessage" class="settings-message success">{{ resultMessage }}</p>
   </section>

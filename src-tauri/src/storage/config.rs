@@ -10,12 +10,23 @@ use tauri::Manager;
 
 static CONFIG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum GameTextLanguage {
     #[default]
     SimplifiedChinese,
     TraditionalChinese,
+    English,
+}
+
+/// Acumod 桌面端界面语言（独立于游戏文本语言，可在设置中分别切换）。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum UiLanguage {
+    #[default]
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en")]
+    En,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -48,6 +59,8 @@ pub struct AppConfig {
     pub game_directory: Option<String>,
     #[serde(default)]
     pub game_text_language: GameTextLanguage,
+    #[serde(default)]
+    pub ui_language: UiLanguage,
     #[serde(default)]
     pub deep_seek_model: DeepSeekModel,
 }
@@ -125,29 +138,41 @@ pub fn save(app: &tauri::AppHandle, config: &AppConfig) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppConfig, DeepSeekModel, GameTextLanguage};
+    use super::{AppConfig, DeepSeekModel, GameTextLanguage, UiLanguage};
 
     #[test]
     fn old_config_defaults_to_simplified_game_text() {
         let config = serde_json::from_str::<AppConfig>(r#"{"gameDirectory":"D:/MHW"}"#).unwrap();
 
-        assert!(matches!(
+        assert_eq!(
             config.game_text_language,
             GameTextLanguage::SimplifiedChinese
-        ));
+        );
+        assert_eq!(config.ui_language, UiLanguage::ZhCn);
     }
 
     #[test]
-    fn serializes_traditional_game_text_setting() {
+    fn serializes_traditional_and_english_language_settings() {
         let config = AppConfig {
             game_directory: None,
             game_text_language: GameTextLanguage::TraditionalChinese,
+            ui_language: UiLanguage::En,
             deep_seek_model: DeepSeekModel::V4Flash,
         };
 
         let json = serde_json::to_string(&config).unwrap();
 
         assert!(json.contains(r#""gameTextLanguage":"traditionalChinese""#));
+        assert!(json.contains(r#""uiLanguage":"en""#));
+
+        let en_config = AppConfig {
+            game_directory: None,
+            game_text_language: GameTextLanguage::English,
+            ui_language: UiLanguage::En,
+            deep_seek_model: DeepSeekModel::V4Flash,
+        };
+        let en_json = serde_json::to_string(&en_config).unwrap();
+        assert!(en_json.contains(r#""gameTextLanguage":"english""#));
     }
 
     #[test]

@@ -9,6 +9,7 @@ import type {
 import type { StudioPreviewCoverEntry } from "../api/studioPreview";
 import { armorTargetDisplayLabel } from "../domain/armorLabels";
 import { localizeGameText, type GameTextLanguage } from "../domain/gameText";
+import { l, localizeDomainTerm } from "../i18n";
 import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
@@ -82,14 +83,23 @@ interface SelectedLocationGroup {
   singleOverrideWinnerName: string | null;
 }
 
-const ARMOR_PART_LABELS: Record<string, string> = {
-  helm: "头部",
-  head: "头部",
-  body: "身体",
-  arm: "腕部",
-  wst: "腰部",
-  leg: "腿部",
-};
+function armorPartLabel(partRaw: string): string {
+  switch (partRaw) {
+    case "helm":
+    case "head":
+      return l("头部", "Head");
+    case "body":
+      return l("身体", "Chest");
+    case "arm":
+      return l("腕部", "Arms");
+    case "wst":
+      return l("腰部", "Waist");
+    case "leg":
+      return l("腿部", "Legs");
+    default:
+      return "";
+  }
+}
 
 const draftOrder = ref<string[]>([]);
 const selectedModId = ref("");
@@ -229,15 +239,17 @@ function resolveConflictLocation(deployRelativePath: string): ConflictLocationIn
   if (armorMatch) {
     const plId = armorMatch[2];
     const partRaw = armorMatch[3] ?? "";
-    const partLabel = ARMOR_PART_LABELS[partRaw] ?? "";
+    const partLabel = armorPartLabel(partRaw);
     const rep = byFile.get(lower) ?? byArmorPl.get(plId);
     const setLabel = rep
       ? armorTargetDisplayLabel(rep.displayNames, rep.modelId, localize)
       : plId;
     const baseLabel = setLabel === plId ? plId : `${setLabel} (${plId})`;
     return {
-      key: `armor:${plId}:${partLabel || "all"}`,
-      label: partLabel ? `防具 · ${baseLabel} · ${partLabel}` : `防具 · ${baseLabel}`,
+      key: `armor:${plId}:${partRaw || "all"}`,
+      label: partLabel
+        ? `${l("防具", "Armor")} · ${baseLabel} · ${partLabel}`
+        : `${l("防具", "Armor")} · ${baseLabel}`,
       shortLabel: partLabel ? `${setLabel} · ${partLabel}` : setLabel,
     };
   }
@@ -248,8 +260,8 @@ function resolveConflictLocation(deployRelativePath: string): ConflictLocationIn
     const folder = customEquipMatch[2];
     return {
       key: `equip-shared:${customEquipMatch[1].toLowerCase()}:${folder.toLowerCase()}`,
-      label: `防具共享资源 · ${folder}`,
-      shortLabel: `防具共享 · ${folder}`,
+      label: `${l("防具共享资源", "Shared Armor Asset")} · ${folder}`,
+      shortLabel: `${l("防具共享", "Armor Shared")} · ${folder}`,
     };
   }
 
@@ -260,18 +272,18 @@ function resolveConflictLocation(deployRelativePath: string): ConflictLocationIn
     const weaponId = weaponMatch[2];
     const rep = byFile.get(lower) ?? byWeaponId.get(weaponId);
     if (rep) {
-      const subKind = localize(rep.subKind || weaponType);
+      const subKind = localizeDomainTerm(localize(rep.subKind || weaponType));
       const display = rep.displayNames[0] ? localize(rep.displayNames[0]) : rep.modelId;
       return {
         key: `weapon:${weaponId}`,
-        label: `武器 · ${subKind} · ${display} (${rep.modelId})`,
+        label: `${l("武器", "Weapon")} · ${subKind} · ${display} (${rep.modelId})`,
         shortLabel: `${subKind} · ${display}`,
       };
     }
     return {
       key: `weapon:${weaponType}:${weaponId}`,
-      label: `武器 · ${weaponType} / ${weaponId}`,
-      shortLabel: `武器 · ${weaponId}`,
+      label: `${l("武器", "Weapon")} · ${weaponType} / ${weaponId}`,
+      shortLabel: `${l("武器", "Weapon")} · ${weaponId}`,
     };
   }
 
@@ -281,7 +293,9 @@ function resolveConflictLocation(deployRelativePath: string): ConflictLocationIn
     const display = matchedRep.displayNames[0]
       ? localize(matchedRep.displayNames[0])
       : matchedRep.modelId;
-    const kindText = matchedRep.subKind ? localize(matchedRep.subKind) : matchedRep.modelKind;
+    const kindText = matchedRep.subKind
+      ? localizeDomainTerm(localize(matchedRep.subKind))
+      : localizeDomainTerm(matchedRep.modelKind);
     return {
       key: `model:${matchedRep.modelKind}:${matchedRep.modelId.toLowerCase()}`,
       label: `${kindText} · ${display} (${matchedRep.modelId})`,
@@ -296,57 +310,57 @@ function resolveConflictLocation(deployRelativePath: string): ConflictLocationIn
   if (top === "vfx") {
     return {
       key: `vfx:${second.toLowerCase()}`,
-      label: second ? `特效 · vfx/${second}` : "特效 · vfx",
-      shortLabel: second ? `特效 · ${second}` : "特效",
+      label: second ? `${l("特效", "VFX")} · vfx/${second}` : `${l("特效", "VFX")} · vfx`,
+      shortLabel: second ? `${l("特效", "VFX")} · ${second}` : l("特效", "VFX"),
     };
   }
   if (top === "common") {
     return {
       key: `common:${second.toLowerCase()}`,
-      label: second ? `通用数据 · common/${second}` : "通用数据 · common",
-      shortLabel: second ? `通用 · ${second}` : "通用数据",
+      label: second ? `${l("通用数据", "Common Data")} · common/${second}` : `${l("通用数据", "Common Data")} · common`,
+      shortLabel: second ? `${l("通用", "Common")} · ${second}` : l("通用数据", "Common Data"),
     };
   }
   if (top === "ui") {
     return {
       key: `ui:${second.toLowerCase()}`,
-      label: second ? `界面 · ui/${second}` : "界面 · ui",
-      shortLabel: second ? `界面 · ${second}` : "界面",
+      label: second ? `${l("界面", "UI")} · ui/${second}` : `${l("界面", "UI")} · ui`,
+      shortLabel: second ? `${l("界面", "UI")} · ${second}` : l("界面", "UI"),
     };
   }
   if (top === "sound") {
     return {
       key: `sound:${second.toLowerCase()}`,
-      label: second ? `音效 · sound/${second}` : "音效 · sound",
-      shortLabel: second ? `音效 · ${second}` : "音效",
+      label: second ? `${l("音效", "Audio")} · sound/${second}` : `${l("音效", "Audio")} · sound`,
+      shortLabel: second ? `${l("音效", "Audio")} · ${second}` : l("音效", "Audio"),
     };
   }
   if (top === "em") {
     return {
       key: `em:${second.toLowerCase()}`,
-      label: second ? `怪物 · em/${second}` : "怪物 · em",
-      shortLabel: second ? `怪物 · ${second}` : "怪物",
+      label: second ? `${l("怪物", "Monster")} · em/${second}` : `${l("怪物", "Monster")} · em`,
+      shortLabel: second ? `${l("怪物", "Monster")} · ${second}` : l("怪物", "Monster"),
     };
   }
   if (top === "hm") {
     return {
       key: `hm:${second.toLowerCase()}`,
-      label: second ? `动作 · hm/${second}` : "动作 · hm",
-      shortLabel: second ? `动作 · ${second}` : "动作",
+      label: second ? `${l("动作", "Motion")} · hm/${second}` : `${l("动作", "Motion")} · hm`,
+      shortLabel: second ? `${l("动作", "Motion")} · ${second}` : l("动作", "Motion"),
     };
   }
   if (top === "stage") {
     return {
       key: `stage:${second.toLowerCase()}`,
-      label: second ? `场景 · stage/${second}` : "场景 · stage",
-      shortLabel: second ? `场景 · ${second}` : "场景",
+      label: second ? `${l("场景", "Stage")} · stage/${second}` : `${l("场景", "Stage")} · stage`,
+      shortLabel: second ? `${l("场景", "Stage")} · ${second}` : l("场景", "Stage"),
     };
   }
 
   const fallbackDir = segments.slice(0, Math.min(2, segments.length)).join("/") || normalized;
   return {
     key: `path:${fallbackDir.toLowerCase()}`,
-    label: `文件目录 · ${fallbackDir}`,
+    label: `${l("文件目录", "Directory")} · ${fallbackDir}`,
     shortLabel: fallbackDir,
   };
 }
@@ -776,20 +790,20 @@ onBeforeUnmount(() => {
     <div v-if="modRows.length" class="conflict-action-bar">
       <div class="conflict-summary-meta">
         <span class="summary-chip">
-          冲突 MOD <strong>{{ modRows.length }}</strong> 个
+          {{ l("冲突 MOD ", "Conflicting MODs: ") }}<strong>{{ modRows.length }}</strong>{{ l(" 个", "") }}
         </span>
         <span class="summary-chip">
-          冲突文件 <strong>{{ resolvedConflictFiles.length }}</strong> 个
+          {{ l("冲突文件 ", "Conflicting Files: ") }}<strong>{{ resolvedConflictFiles.length }}</strong>{{ l(" 个", "") }}
         </span>
         <span v-if="overriddenModCount > 0" class="summary-chip warn">
-          存在被覆盖 <strong>{{ overriddenModCount }}</strong> 个
+          {{ l("存在被覆盖 ", "Overridden: ") }}<strong>{{ overriddenModCount }}</strong>{{ l(" 个", "") }}
         </span>
-        <span class="summary-hint">从上到下优先级递减（#1 最高），拖拽或点击按钮调整顺序</span>
+        <span class="summary-hint">{{ l("从上到下优先级递减（#1 最高），拖拽或点击按钮调整顺序", "Higher rank = higher priority (#1 wins). Drag rows or use buttons to reorder.") }}</span>
       </div>
 
       <div class="conflict-action-controls">
         <span v-if="hasUnsavedChanges" class="pending-badge">
-          未应用调整 · 预计更新 {{ predictedChangedFileCount }} 个文件
+          {{ l(`未应用调整 · 预计更新 ${predictedChangedFileCount} 个文件`, `Unsaved · ${predictedChangedFileCount} file(s) will update`) }}
         </span>
         <button
           v-if="hasUnsavedChanges"
@@ -798,7 +812,7 @@ onBeforeUnmount(() => {
           :disabled="props.isApplying || props.busyGlobal"
           @click="resetDraftOrder"
         >
-          撤销调整
+          {{ l("撤销调整", "Revert") }}
         </button>
         <button
           type="button"
@@ -811,10 +825,10 @@ onBeforeUnmount(() => {
           <span>
             {{
               props.isApplying
-                ? "正在应用..."
+                ? l("正在应用...", "Applying...")
                 : hasUnsavedChanges
-                  ? "应用优先级"
-                  : "重新校验并同步"
+                  ? l("应用优先级", "Apply Priority")
+                  : l("重新校验并同步", "Re-verify & Sync")
             }}
           </span>
         </button>
@@ -833,7 +847,7 @@ onBeforeUnmount(() => {
             <input
               v-model="searchQuery"
               type="search"
-              placeholder="搜索冲突 MOD 或冲突位置（如 冰狼、pl072、太刀）..."
+              :placeholder="l('搜索冲突 MOD 或冲突位置（如 冰狼、pl072、太刀）...', 'Search conflicting MODs or locations (e.g. Direwolf, pl072, Long Sword)...')"
             />
           </label>
 
@@ -844,7 +858,7 @@ onBeforeUnmount(() => {
               :class="{ active: statusFilter === 'all' }"
               @click="statusFilter = 'all'"
             >
-              全部 ({{ modRows.length }})
+              {{ l("全部", "All") }} ({{ modRows.length }})
             </button>
             <button
               type="button"
@@ -852,17 +866,17 @@ onBeforeUnmount(() => {
               :class="{ active: statusFilter === 'overridden' }"
               @click="statusFilter = 'overridden'"
             >
-              存在被覆盖 ({{ overriddenModCount }})
+              {{ l("存在被覆盖", "Overridden") }} ({{ overriddenModCount }})
             </button>
             <button
               v-if="selectedModRow"
               type="button"
               class="filter-pill"
               :class="{ active: focusCompetitorsOnly }"
-              :title="`仅显示与「${selectedModRow.name}」存在文件冲突的 MOD`"
+              :title="l(`仅显示与「${selectedModRow.name}」存在文件冲突的 MOD`, `Show only MODs conflicting with '${selectedModRow.name}'`)"
               @click="focusCompetitorsOnly = !focusCompetitorsOnly"
             >
-              仅看当前对手 ({{ selectedModRow.competitorIds.length + 1 }})
+              {{ l("仅看当前对手", "Competitors Only") }} ({{ selectedModRow.competitorIds.length + 1 }})
             </button>
           </div>
         </div>
@@ -889,7 +903,7 @@ onBeforeUnmount(() => {
           >
             <span
               class="drag-grip"
-              title="按住拖拽调整优先级"
+              :title="l('按住拖拽调整优先级', 'Drag to reorder priority')"
               aria-hidden="true"
               @pointerdown.stop="startPointerDrag($event, row.modId, true)"
             >
@@ -916,15 +930,15 @@ onBeforeUnmount(() => {
                   :class="`state-${row.status}`"
                   :title="
                     row.status === 'allWon'
-                      ? `全部 ${row.modTotalFiles} 个文件（含 ${row.totalFiles} 个冲突文件）均正常生效`
+                      ? l(`全部 ${row.modTotalFiles} 个文件（含 ${row.totalFiles} 个冲突文件）均正常生效`, `All ${row.modTotalFiles} files (including ${row.totalFiles} conflicting) are active`)
                       : row.status === 'allLost'
-                        ? `全部 ${row.modTotalFiles} 个文件均被更高优先级 MOD 覆盖，当前未生效`
-                        : `共 ${row.modTotalFiles} 个文件，其中 ${row.lostFiles} 个冲突文件被覆盖，其余 ${row.activeModFiles} 个文件仍正常生效`
+                        ? l(`全部 ${row.modTotalFiles} 个文件均被更高优先级 MOD 覆盖，当前未生效`, `All ${row.modTotalFiles} files are overridden by higher-priority MODs`)
+                        : l(`共 ${row.modTotalFiles} 个文件，其中 ${row.lostFiles} 个冲突文件被覆盖，其余 ${row.activeModFiles} 个文件仍正常生效`, `${row.lostFiles} of ${row.modTotalFiles} files overridden; ${row.activeModFiles} remain active`)
                   "
                 >
-                  <template v-if="row.status === 'allWon'">全部生效</template>
-                  <template v-else-if="row.status === 'allLost'">完全被覆盖</template>
-                  <template v-else>部分被覆盖 ({{ row.lostFiles }}/{{ row.modTotalFiles }})</template>
+                  <template v-if="row.status === 'allWon'">{{ l("全部生效", "All Active") }}</template>
+                  <template v-else-if="row.status === 'allLost'">{{ l("完全被覆盖", "Fully Overridden") }}</template>
+                  <template v-else>{{ l("部分被覆盖", "Partial") }} ({{ row.lostFiles }}/{{ row.modTotalFiles }})</template>
                 </span>
               </div>
 
@@ -937,7 +951,7 @@ onBeforeUnmount(() => {
                   {{ tag }}
                 </span>
                 <span v-if="row.locationTags.length > 3" class="location-tag more">
-                  +{{ row.locationTags.length - 3 }} 处
+                  +{{ row.locationTags.length - 3 }} {{ l("处", "more") }}
                 </span>
               </div>
             </div>
@@ -946,8 +960,8 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="row-icon-btn"
-                title="置顶（设为最高优先级）"
-                aria-label="置顶"
+                :title="l('置顶（设为最高优先级）', 'Move to top (highest priority)')"
+                :aria-label="l('置顶', 'Move to top')"
                 :disabled="row.rank === 1 || props.isApplying || props.busyGlobal"
                 @click="moveModToTop(row.modId)"
               >
@@ -956,8 +970,8 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="row-icon-btn"
-                title="上移一位"
-                aria-label="上移"
+                :title="l('上移一位', 'Move up')"
+                :aria-label="l('上移', 'Move up')"
                 :disabled="visibleIndex === 0 || props.isApplying || props.busyGlobal"
                 @click="moveModRelative(row.modId, -1)"
               >
@@ -966,8 +980,8 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="row-icon-btn"
-                title="下移一位"
-                aria-label="下移"
+                :title="l('下移一位', 'Move down')"
+                :aria-label="l('下移', 'Move down')"
                 :disabled="visibleIndex + 1 === visibleModRows.length || props.isApplying || props.busyGlobal"
                 @click="moveModRelative(row.modId, 1)"
               >
@@ -978,7 +992,7 @@ onBeforeUnmount(() => {
         </ol>
 
         <div v-else class="pane-empty">
-          没有匹配当前筛选条件的冲突 MOD。
+          {{ l("没有匹配当前筛选条件的冲突 MOD。", "No conflicting MODs match the current filter.") }}
         </div>
       </section>
 
@@ -994,12 +1008,12 @@ onBeforeUnmount(() => {
                 <h3>{{ selectedModRow.name }}</h3>
               </div>
               <p class="detail-subtitle">
-                共 {{ selectedModRow.modTotalFiles }} 个文件（其中 {{ selectedModRow.totalFiles }} 个涉及冲突）：
-                <strong>{{ selectedModRow.activeModFiles }}</strong> 个正常生效，
+                {{ l(`共 ${selectedModRow.modTotalFiles} 个文件（其中 ${selectedModRow.totalFiles} 个涉及冲突）：`, `${selectedModRow.modTotalFiles} total files (${selectedModRow.totalFiles} conflicting): `) }}
+                <strong>{{ selectedModRow.activeModFiles }}</strong>{{ l(" 个正常生效，", " active, ") }}
                 <strong :class="{ 'text-danger': selectedModRow.lostFiles > 0 }">
                   {{ selectedModRow.lostFiles }}
                 </strong>
-                个被更高优先级 MOD 覆盖
+                {{ l(" 个被更高优先级 MOD 覆盖", " overridden by higher-priority MODs") }}
               </p>
             </div>
 
@@ -1008,18 +1022,18 @@ onBeforeUnmount(() => {
               type="button"
               class="cm-btn subtle"
               :disabled="props.isApplying || props.busyGlobal"
-              title="改绑到其他空闲槽位，可彻底消除防具/武器槽位冲突"
+              :title="l('改绑到其他空闲槽位，可彻底消除防具/武器槽位冲突', 'Remap to a free slot to eliminate armor/weapon slot conflicts')"
               @click="emit('manageRemap', selectedModRow.mod)"
             >
               <UiIcon name="swap" />
-              <span>改绑避开冲突</span>
+              <span>{{ l("改绑避开冲突", "Remap Slot") }}</span>
             </button>
           </header>
 
           <section class="detail-section">
             <div class="section-label">
-              <span>冲突对手（{{ selectedModCompetitors.length }}）</span>
-              <small>点击可切换查看，或一键将当前 MOD 移到对方上方</small>
+              <span>{{ l(`冲突对手（${selectedModCompetitors.length}）`, `Conflicting MODs (${selectedModCompetitors.length})`) }}</span>
+              <small>{{ l("点击可切换查看，或一键将当前 MOD 移到对方上方", "Click to inspect, or move the selected MOD above a competitor") }}</small>
             </div>
             <ul class="competitor-list">
               <li
@@ -1035,7 +1049,11 @@ onBeforeUnmount(() => {
                   <span class="comp-rank">#{{ comp.rank }}</span>
                   <span class="comp-name" :title="comp.name">{{ comp.name }}</span>
                   <span class="comp-relation" :class="comp.overridesSelected ? 'is-higher' : 'is-lower'">
-                    {{ comp.overridesSelected ? `压制本项 (${comp.wonByCompetitor})` : `已被压制 (${comp.wonBySelected})` }}
+                    {{
+                      comp.overridesSelected
+                        ? l(`压制本项 (${comp.wonByCompetitor})`, `Overrides (${comp.wonByCompetitor})`)
+                        : l(`已被压制 (${comp.wonBySelected})`, `Overridden (${comp.wonBySelected})`)
+                    }}
                   </span>
                 </button>
                 <button
@@ -1045,7 +1063,7 @@ onBeforeUnmount(() => {
                   :disabled="props.isApplying || props.busyGlobal"
                   @click="moveSelectedAbove(comp.modId)"
                 >
-                  移至其上方
+                  {{ l("移至其上方", "Move Above") }}
                 </button>
               </li>
             </ul>
@@ -1053,8 +1071,8 @@ onBeforeUnmount(() => {
 
           <section class="detail-section locations-section">
             <div class="section-label">
-              <span>冲突位置与文件明细（{{ selectedLocationGroups.length }} 处）</span>
-              <small>展开可查看具体文件路径与参与竞争的 MOD</small>
+              <span>{{ l(`冲突位置与文件明细（${selectedLocationGroups.length} 处）`, `Conflict Locations & Files (${selectedLocationGroups.length})`) }}</span>
+              <small>{{ l("展开可查看具体文件路径与参与竞争的 MOD", "Expand to inspect file paths and priority competition") }}</small>
             </div>
 
             <div class="location-group-list">
@@ -1068,18 +1086,18 @@ onBeforeUnmount(() => {
                   <div class="loc-summary-left">
                     <UiIcon name="chevron" class="loc-chevron" />
                     <strong class="loc-title">{{ group.label }}</strong>
-                    <span class="loc-count">{{ group.files.length }} 个文件</span>
+                    <span class="loc-count">{{ l(`${group.files.length} 个文件`, `${group.files.length} file(s)`) }}</span>
                   </div>
                   <span
                     class="loc-winner-badge"
                     :class="group.lostCount === 0 ? 'won' : group.wonCount === 0 ? 'lost' : 'mixed'"
                   >
-                    <template v-if="group.lostCount === 0">由本 MOD 生效</template>
+                    <template v-if="group.lostCount === 0">{{ l("由本 MOD 生效", "Active from this MOD") }}</template>
                     <template v-else-if="group.singleOverrideWinnerName">
-                      被「{{ group.singleOverrideWinnerName }}」覆盖
+                      {{ l(`被「${group.singleOverrideWinnerName}」覆盖`, `Overridden by "${group.singleOverrideWinnerName}"`) }}
                     </template>
-                    <template v-else-if="group.wonCount === 0">被更高优先级覆盖</template>
-                    <template v-else>部分生效（胜 {{ group.wonCount }} / 负 {{ group.lostCount }}）</template>
+                    <template v-else-if="group.wonCount === 0">{{ l("被更高优先级覆盖", "Overridden") }}</template>
+                    <template v-else>{{ l(`部分生效（胜 ${group.wonCount} / 负 ${group.lostCount}）`, `Partial (Won ${group.wonCount} / Lost ${group.lostCount})`) }}</template>
                   </span>
                 </summary>
 
@@ -1093,13 +1111,13 @@ onBeforeUnmount(() => {
                       >
                         {{
                           file.winnerModId === selectedModRow.modId
-                            ? "本 MOD 生效"
-                            : `生效：${modDisplayName(file.winnerModId)}`
+                            ? l("本 MOD 生效", "Active")
+                            : l(`生效：${modDisplayName(file.winnerModId)}`, `Winner: ${modDisplayName(file.winnerModId)}`)
                         }}
                       </span>
                     </div>
                     <div class="loc-file-competitors">
-                      竞争顺序：
+                      {{ l("竞争顺序：", "Priority: ") }}
                       <span
                         v-for="(pid, idx) in file.participantModIds"
                         :key="pid"
@@ -1123,8 +1141,8 @@ onBeforeUnmount(() => {
 
     <div v-else class="conflict-empty-state">
       <UiIcon name="layers" class="empty-state-icon" />
-      <strong>当前没有已启用 MOD 之间的文件冲突</strong>
-      <p>当两个或多个已启用的 MOD 替换了相同的游戏文件时，会在这里汇总展示并支持拖拽排序。</p>
+      <strong>{{ l("当前没有已启用 MOD 之间的文件冲突", "No file conflicts among enabled MODs") }}</strong>
+      <p>{{ l("当两个或多个已启用的 MOD 替换了相同的游戏文件时，会在这里汇总展示并支持拖拽排序。", "When two or more enabled MODs overwrite the same game files, they appear here for drag-and-drop priority sorting.") }}</p>
     </div>
   </section>
 </template>

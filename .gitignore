@@ -58,3 +58,6 @@ references/knowledge/**/*.sqlite-*
 
 # Local runtime data when running portable/dev builds from the repo root.
 AcumodData/
+
+# Local AI coding assistant instructions (kept locally, not published).
+AGENTS.md

@@ -1,0 +1,47 @@
+name: Bug Report / 问题反馈
+description: 报告程序 Bug、导入异常、冲突问题或实机预览故障 / Report a bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请尽量填写以下信息以便快速定位。
+        Thank you for reporting an issue! Please provide as much detail as possible.
+  - type: input
+    id: version
+    attributes:
+      label: Acumod 版本 / Acumod Version
+      placeholder: 例如 0.1.0 或 commit hash
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 系统与游戏环境 / OS & Game Environment
+      description: Windows 版本、MHW 版本、是否安装 Stracker's Loader / SPL / AsteraLoader 等
+      placeholder: 例如 Windows 11 24H2 / MHW Steam 15.23 / Stracker's Loader
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / Description
+      description: 简述遇到了什么问题，以及预期表现。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      placeholder: |
+        1. 点击 ...
+        2. 导入/启用 ...
+        3. 出现报错或异常 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错信息或截图 / Error Messages or Screenshots
+      description: 可粘贴界面报错文字或直接拖入截图（请先抹除 API Key 等个人敏感信息）。
